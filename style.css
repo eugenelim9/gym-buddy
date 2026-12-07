@@ -244,3 +244,49 @@ body::before{background:radial-gradient(600px 320px at 90% -5%,#FFC6E0 0,transpa
  body::before{background:radial-gradient(600px 320px at 90% -5%,#8A3A86 0,transparent 70%),radial-gradient(520px 320px at -10% 20%,#33508F 0,transparent 70%)}
  .tag,.gain.new{background:#7A357E;color:#FFC4E4}.hl{border-color:#7A357E}.check{background:var(--card)}
 }
+
+/* ===== Soft pastel pass: lighter, sweeter ===== */
+:root{--bg:#FFF9FC;--card:#fff;--ink:#5A2A4F;--mute:#94678A;--line:#FFE3F0;--coral:#FF9CC6;--coral-d:#F27AAE;--sage:#8FE6CB;--sage-l:#FFEEF6;--sand:#FFF0F7;--amber:#FFD98A;--shadow:0 6px 22px rgba(255,150,200,.16)}
+body::before{background:radial-gradient(520px 300px at 92% -4%,#FFDDEC 0,transparent 70%),radial-gradient(480px 300px at -8% 18%,#E6F3FF 0,transparent 70%),radial-gradient(460px 280px at 62% 112%,#FFF6CC 0,transparent 70%)}
+.card{border:2px solid #fff;box-shadow:0 8px 26px rgba(255,150,200,.2)}
+/* sticker headings: white fill, soft berry outline */
+h1,.big{color:#fff;-webkit-text-stroke:5px #E0589A;text-shadow:0 3px 0 rgba(224,88,154,.25)}
+/* pastel buttons with deep-berry text (AA contrast) */
+.btn:not(.ghost):not(.sage){background:linear-gradient(135deg,#FFC6E0,#FF9CC6);color:#7A1F4F;border:2.5px solid #fff;box-shadow:0 8px 20px rgba(255,150,200,.45)}
+.btn:not(.ghost):not(.sage):active{background:linear-gradient(135deg,#FFB3D6,#FF8CBC)}
+.btn.sage{background:linear-gradient(135deg,#B8F2DF,#8FE6CB);color:#0F5E46;box-shadow:0 8px 20px rgba(143,230,203,.5)}
+.btn.ghost{background:#FFEAF4;color:#7A1F4F}
+.nav .btn.on,.chip.on,.opt.on{background:#FF9CC6;color:#7A1F4F}
+.opt.on.bad{background:#FFB3A8;color:#7A1F1F}
+.step{background:#FFF0F7}.step button:active{background:#FFD9EB}
+.check{border-color:#FFC2DD;color:#FFB0D0}
+.setrow.ok{background:#FFF0F7}
+.setrow.ok .check,.dot.gym,.seg.done,.spark circle{background:#FF9CC6;border-color:#FF9CC6;color:#fff}
+.spark circle{fill:#FF9CC6}.wring .fg,.spark polyline{stroke:#FF9CC6}
+.seg.cur{background:#FFD98A}
+.hearts{color:#FF8DBD}.hearts span{color:#FFD3E5}
+.av,.photo img,.photo .ph{box-shadow:0 0 0 4px #FFB3D6,0 12px 30px rgba(255,150,200,.4)}
+.av{box-shadow:0 0 0 2.5px #FFB3D6,0 6px 14px rgba(255,150,200,.3)}.av.sm{box-shadow:0 0 0 2px #FFB3D6}
+.ph{background:#FFE3F0}
+.tag,.gain.new{background:#FFE3F0;color:#C23578}
+.gain.up{background:#DDF8EE;color:#157256}
+.link{color:#D03A86}
+.hl{border-color:#FFD3E5;box-shadow:0 8px 26px rgba(255,150,200,.2)}
+.dot.today{outline-color:#FF9CC6}.dot.swim{background:#DCEEFF;color:#2F78B5}
+.safety{background:#FFF6D6;color:#7A5A00}
+.rest{background:#fff;color:#7A1F4F;border:3px solid #FF9CC6;box-shadow:0 10px 30px rgba(255,150,200,.45)}
+.rest .t{color:#D03A86}.rest button{background:#FFE3F0;color:#7A1F4F}
+#toast{background:#fff;color:#7A1F4F;border:3px solid #FF9CC6;box-shadow:0 10px 30px rgba(255,150,200,.45)}
+#toast.ready{background:#E6FBF3;color:#0F5E46;border-color:#8FE6CB}
+.codein:focus,.reqin:focus,.step input:focus{border-color:#FF9CC6;outline-color:#FF9CC6}
+.sheet{background:rgba(120,50,100,.28)}
+@media (prefers-color-scheme:dark){
+ :root{--bg:#3A1B40;--card:#4A2654;--ink:#FFF0FA;--mute:#E3B4DC;--line:#6E3A78;--sand:#5A2E66}
+ h1,.big{-webkit-text-stroke:5px #1F0B26}
+ .btn:not(.ghost):not(.sage){color:#4A0F33}.btn.ghost{background:var(--sand);color:var(--ink)}
+ .nav .btn.on,.chip.on,.opt.on{background:#FF9CC6;color:#4A0F33}
+ .step{background:#5A2E66}.setrow.ok{background:#5A2E66}.ph{background:#6E3A78}
+ .rest,#toast{background:#4A2654;color:#FFF0FA;border-color:#FF9CC6}.rest .t{color:#FFB3D6}.rest button{background:#6E3A78;color:#FFF0FA}
+ #toast.ready{background:#1F4A3E;color:#C9F5E6}
+ .gain.up{background:#1F4A3E;color:#9FEFCF}.dot.swim{background:#24456B;color:#9CCBF5}.safety{background:#4A3A18;color:#FFE7A8}
+}
