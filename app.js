@@ -45,7 +45,9 @@ async function push() {
 async function pull() {
   if (!AUTH) return;
   try {
-    const t = await tok(), rows = await sb('/rest/v1/snapshots?select=data', { token: t }), r = rows && rows[0] && rows[0].data;
+    const t = await tok(), rows = await sb('/rest/v1/snapshots?select=data', { token: t });
+    let r = rows && rows[0] && rows[0].data;
+    if (r && !(Array.isArray(r.sessions) && Array.isArray(r.swims))) r = null; // never trust a malformed snapshot
     if (r && (r.t || 0) > (S.t || 0)) { S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
     else if (!r || (S.t || 0) > (r.t || 0)) { dirty = true; push(); }
   } catch (e) {}
