@@ -353,3 +353,16 @@ svg.bchart{width:100%;height:auto;display:block;margin-top:10px}
 @media (max-width:370px){.exhead .vbtn{padding:0 10px;font-size:14px}.ovb{padding:0 8px;font-size:13px}}
 @media (max-height:800px){.pills{margin-top:6px}.pill{min-height:30px;font-size:13px}}
 @media (max-height:680px){.pills{margin-top:4px}.pill{min-height:28px;padding:3px 10px}}
+
+/* ===== Compatibility for older / in-app phone browsers (e.g. Chinese Android browsers) =====
+   No text-stroke/paint-order (that smeared headings into a pink blob): outline built from text-shadow, works everywhere. */
+h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
+ text-shadow:-2px -2px 0 #F277B0,2px -2px 0 #F277B0,-2px 2px 0 #F277B0,2px 2px 0 #F277B0,0 -2px 0 #F277B0,0 2px 0 #F277B0,-2px 0 0 #F277B0,2px 0 0 #F277B0,0 4px 0 #E55F9C,0 6px 8px rgba(242,119,176,.35)}
+.big small{text-shadow:none;color:#F277B0}
+/* fallbacks for browsers without inset / dvh / aspect-ratio */
+#app{min-height:100vh;min-height:100dvh}
+.sheet,.floaties,body::before{top:0;left:0;right:0;bottom:0}
+.wring b{top:0;left:0;right:0;bottom:0}
+.photo{height:min(52vw,210px)}
+@supports (aspect-ratio:1){.photo{height:auto}}
+@supports not (aspect-ratio:1){.video{height:56vw;max-height:290px}}
