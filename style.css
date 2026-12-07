@@ -307,3 +307,49 @@ h1,.big{-webkit-text-stroke:5px #F277B0;text-shadow:0 3px 0 rgba(242,119,176,.24
 .wring .fg,.spark polyline{stroke:#FF86BA}.spark circle{fill:#FF86BA}.hearts{color:#FF79B6}
 .av,.photo img,.photo .ph{box-shadow:0 0 0 4px #FFA3CB,0 12px 28px rgba(255,121,182,.32)}
 .rest{background:#FFE38F;box-shadow:0 7px 0 #EBC864,0 12px 22px rgba(0,0,0,.14)}
+
+
+/* ===== STNDRD-inspired helpers: swap, plan preview, overview, setup notes, tempo, history, body check-in ===== */
+.exbtns{display:flex;gap:8px;flex:none}
+.exhead .tag{white-space:nowrap}
+.exhead .vbtn{padding:0 12px}
+.ovb{flex:none;height:44px;padding:0 10px;border-radius:99px;background:#FFF1F7;color:var(--ink);font-size:14px;font-weight:700;white-space:nowrap}
+.ovb:active,.pill:active,.prow:active,.ovrow:active{transform:scale(.97)}
+.pills{display:flex;gap:6px;margin-top:8px;min-width:0}
+.pills .pill{flex:0 1 auto;min-width:0}.pills .pill.tp{flex:none}
+.pill{max-width:100%;min-height:34px;padding:4px 12px;border-radius:99px;background:#EEF7FF;color:#2A5C8C;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.pill b{font-weight:800}
+.pill::after{content:"";position:absolute;inset:-5px 0}
+.plan{margin-top:16px;border-top:2px dashed var(--line);padding-top:12px}
+.planh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}
+.prow,.ovrow{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 2px;text-align:left;border-bottom:1px solid var(--line)}
+.prow:last-of-type{border-bottom:0}
+.pn{flex:1;min-width:0;display:flex;flex-direction:column;font-weight:700;font-size:16px;line-height:1.2}
+.pn small{font-size:12px;font-weight:600;color:var(--mute);margin-top:2px}
+.ps{flex:none;font-size:14px;font-weight:700;color:#7A5200;background:#FFF4C2;border-radius:99px;padding:3px 10px}
+.pc{flex:none;color:var(--mute);font-size:22px;line-height:1}
+.ovrow i{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:800;background:#FFF1F7;color:var(--mute);font-size:14px}
+.ovrow.done i{background:#5BDDB8;color:#fff}.ovrow.skipped i{background:#EEF7FF;color:#2A5C8C}
+.ovrow.cur{background:#FFF8E0;border-radius:14px}.ovrow.cur i{background:#FFDD72;color:#5A3A00}
+.ovrow .ln b{font-size:16px}
+.alt{background:var(--card);border:2px solid #fff;border-radius:18px;padding:12px 14px;margin:12px 0;box-shadow:0 6px 18px rgba(255,121,182,.12)}
+.altt{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.altb{display:flex;gap:8px;margin-top:10px}.altb .btn{flex:1;min-height:46px;font-size:15px}
+.alt .video{margin-top:8px}
+.daysum{margin-top:6px;background:var(--card);border-radius:16px;padding:4px 12px}
+.drow{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.drow:last-child{border-bottom:0}.drow>span:first-child{font-weight:700}.drow>span:last-child{text-align:right}
+.drow.off{color:var(--mute)}.drow.off>span:first-child{font-weight:600}.drow em{font-style:normal}
+.drow small{font-weight:600;color:var(--mute)}
+.pdot{flex:none;width:14px;height:14px;border-radius:50%}
+.bin{display:grid;grid-template-columns:1fr 1.3fr auto;gap:8px;margin-top:10px;align-items:stretch}
+.bin .num{background:#FFF1F7;border-radius:16px;min-height:56px;padding:4px 6px}
+.bin input{width:100%;min-width:0;border:0;background:none;text-align:center;font:700 19px/1.1 ui-rounded,system-ui;color:var(--ink);padding:0;font-variant-numeric:tabular-nums}
+.bin input:focus{outline:2px solid #FF9CC6;border-radius:8px}
+.bin .btn{width:auto;padding:0 18px;min-height:56px}
+svg.bchart{width:100%;height:auto;display:block;margin-top:10px}
+.bchart polyline{fill:none;stroke:#9CC9EE;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.bchart circle{fill:#6FAEE0}.bchart text{font-size:11px;fill:#8A7F77}
+@media (max-width:370px){.exhead .vbtn{padding:0 10px;font-size:14px}.ovb{padding:0 8px;font-size:13px}}
+@media (max-height:800px){.pills{margin-top:6px}.pill{min-height:30px;font-size:13px}}
+@media (max-height:680px){.pills{margin-top:4px}.pill{min-height:28px;padding:3px 10px}}
