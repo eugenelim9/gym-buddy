@@ -286,3 +286,24 @@ h1,.big{-webkit-text-stroke:5px #FF4F9A;text-shadow:0 3px 0 rgba(255,79,154,.28)
 .rest .t{color:#5A3A00}.rest button{background:#fff;color:#5A3A00}
 #toast{background:#fff;color:#C2307A;border:3px solid #FF8CC1}#toast.ready{background:#E9FBF4;color:#087154;border-color:#3FD9AE}
 .link{color:#D6317E}
+
+/* ===== Half notch softer ===== */
+:root{--bg:#FFF8FB;--coral:#FF86BA;--sage:#5BDDB8;--amber:#FFDD72}
+body::before{opacity:.65}
+h1,.big{-webkit-text-stroke:5px #F277B0;text-shadow:0 3px 0 rgba(242,119,176,.24)}
+.btn:not(.ghost):not(.sage){background:linear-gradient(135deg,#FFA3CB,#FF79B6);box-shadow:0 7px 0 #EE67A6,0 12px 20px rgba(255,121,182,.3);text-shadow:0 1px 0 rgba(160,20,90,.28)}
+.btn:not(.ghost):not(.sage):active{background:linear-gradient(135deg,#FFA3CB,#FF79B6);box-shadow:0 3px 0 #EE67A6;transform:translateY(2px)}
+.btn.sage{background:linear-gradient(135deg,#8DF2D4,#5BDDB8);box-shadow:0 7px 0 #3FC29C,0 12px 20px rgba(91,221,184,.3)}
+.btn.sage:active{box-shadow:0 3px 0 #3FC29C}
+.btn.ghost{background:#EAF5FF;box-shadow:0 5px 0 #CFE6F7}
+.nav .btn.on,.chip.on,.opt.on{background:#FF79B6}
+.chip,.opt,.x,.step,.target>div,.wk>div,.dot{background:#FFF1F7}
+.target>div:nth-child(2),.wk>div:nth-child(2){background:#EEF7FF}
+.tag{background:#FFF4C2;color:#7A5200}
+.card{box-shadow:0 10px 26px rgba(255,121,182,.14)}
+.setrow{border-color:#FFEAF3}.setrow.ok{background:#EEFBF6;border-color:#B5EEDD}
+.setrow.ok .check{background:#5BDDB8;border-color:#5BDDB8}
+.dot.gym,.seg.done{background:#FF86BA}.seg.cur{background:#FFDD72}.dot.today{outline-color:#FF86BA}
+.wring .fg,.spark polyline{stroke:#FF86BA}.spark circle{fill:#FF86BA}.hearts{color:#FF79B6}
+.av,.photo img,.photo .ph{box-shadow:0 0 0 4px #FFA3CB,0 12px 28px rgba(255,121,182,.32)}
+.rest{background:#FFE38F;box-shadow:0 7px 0 #EBC864,0 12px 22px rgba(0,0,0,.14)}
