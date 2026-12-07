@@ -5,10 +5,37 @@ const $app = document.getElementById('app');
 const DAYN = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], DL = ['S','M','T','W','T','F','S'];
 
 /* ---------- storage (local-first: every tap is saved instantly, works offline) ---------- */
+const esc = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* Snapshots (localStorage, cloud, restored files) are untrusted: rebuild them from known-good pieces and drop anything malformed. */
+const isNum = x => typeof x === 'number' && isFinite(x), isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
+const isEx = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(P.ex, id);
+const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+function cleanSession(x) {
+  if (!isObj(x) || !isNum(x.id) || !isDate(x.date) || !(x.day === 1 || x.day === 2 || x.day === 3)) return null;
+  const o = { id: x.id, date: x.date, day: x.day, done: x.done === true, pos: isNum(x.pos) && x.pos >= 0 ? Math.floor(x.pos) : 0, log: {}, swaps: {} };
+  if (x.fin === true) o.fin = true;
+  if (x.pain === 'none' || x.pain === 'mild' || x.pain === 'bad') o.pain = x.pain;
+  if (isObj(x.log)) for (const id of Object.keys(x.log)) {
+    const L = x.log[id]; if (!isEx(id) || !isObj(L) || !Array.isArray(L.sets)) continue;
+    const sets = L.sets.filter(t => isObj(t) && isNum(t.w) && isNum(t.r) && t.w >= 0 && t.r >= 0 && typeof t.ok === 'boolean').map(t => ({ w: t.w, r: t.r, ok: t.ok }));
+    o.log[id] = { sets }; if (L.skipped === true) o.log[id].skipped = true;
+  }
+  if (isObj(x.swaps)) for (const id of Object.keys(x.swaps)) if (isEx(id) && isEx(x.swaps[id])) o.swaps[id] = x.swaps[id];
+  if (Array.isArray(x.later)) o.later = x.later.filter(isEx);
+  return o;
+}
+function cleanSnap(r) {
+  if (!isObj(r) || !Array.isArray(r.sessions)) return null;
+  const o = { start: isDate(r.start) ? r.start : null, sessions: r.sessions.map(cleanSession).filter(Boolean), swims: (Array.isArray(r.swims) ? r.swims : []).filter(isDate), seen: r.seen === true };
+  if (isNum(r.t)) o.t = r.t;
+  if (isObj(r.notes)) { o.notes = {}; for (const id of Object.keys(r.notes)) if (isEx(id) && typeof r.notes[id] === 'string') o.notes[id] = r.notes[id].slice(0, 200); }
+  if (Array.isArray(r.body)) o.body = r.body.filter(b => isObj(b) && isDate(b.d) && isNum(b.kg) && (b.waist === undefined || isNum(b.waist))).map(b => b.waist === undefined ? { d: b.d, kg: b.kg } : { d: b.d, kg: b.kg, waist: b.waist });
+  return o;
+}
 let S = load();
 function load() {
   const raw = localStorage.getItem(KEY);
-  try { const s = JSON.parse(raw); if (s && Array.isArray(s.sessions)) { if (!Array.isArray(s.swims)) s.swims = []; return s; } } catch (e) {}
+  try { const s = cleanSnap(JSON.parse(raw)); if (s) return s; } catch (e) {}
   // Never silently overwrite data we could not read: park it under a side key first so it can be recovered.
   if (raw) try { localStorage.setItem(KEY + '.unreadable-' + Date.now(), raw); } catch (e) {}
   return { start: null, sessions: [], swims: [], seen: false };
@@ -51,6 +78,7 @@ async function pull() {
     const t = await tok(), rows = await sb('/rest/v1/snapshots?select=data', { token: t });
     let r = rows && rows[0] && rows[0].data;
     if (r && !(Array.isArray(r.sessions) && Array.isArray(r.swims))) r = null; // never trust a malformed snapshot
+    r = cleanSnap(r); // and rebuild the rest from known-good pieces
     if (r && (r.t || 0) > (S.t || 0)) { S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
     else if (!r || (S.t || 0) > (r.t || 0)) { dirty = true; push(); }
   } catch (e) {}
@@ -112,7 +140,6 @@ const items = s => {
     .map(([id, block]) => ({ id: realId(s, id), orig: id, block }));
 };
 const hasWeight = e => e.kind === 'machine' || e.kind === 'dumbbell';
-const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const okSets = (s, id) => { const L = s.log && s.log[id]; return L && !L.skipped ? L.sets.filter(x => x.ok) : []; };
 const stat = (s, id) => { const L = s.log && s.log[id]; return L && L.skipped ? 'skipped' : okSets(s, id).length ? 'done' : 'todo'; };
 const sideOf = e => e.each ? (e.kind === 'timed' && !/plank/i.test(e.name) ? ' each arm' : ' each side') : '';
@@ -121,7 +148,7 @@ const planTxt = id => { const e = E(id), n = setsFor(id); return e.kind === 'tim
 const KIND = { machine: '⚙️ Machine', body: '🧘 Body weight', dumbbell: '💪 Dumbbell', timed: '⏱ Hold' };
 const kindOf = (e, id) => id === 'bike' ? '🚲 Bike' : KIND[e.kind] || '';
 const video = e => e.video
-  ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${e.video}?rel=0&playsinline=1" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="${e.name} how-to"></iframe></div>`
+  ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(e.video)}?rel=0&playsinline=1" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="${esc(e.name)} how-to"></iframe></div>`
   : `<div class="card small">No video yet. <a class="link" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.name + ' how to beginner')}">Search YouTube</a></div>`;
 /* safe swaps for one slot: from program.js `alts` (old `fallback` still works); never one already in today's list, so logs never collide */
 function altsFor(s, it) {
@@ -211,16 +238,16 @@ let fitW = innerWidth;
 // The on-screen keyboard shrinks the viewport. Re-fitting then would zoom the whole screen while she types, so only refit on real size changes.
 addEventListener('resize', () => { if (innerWidth === fitW && document.activeElement && document.activeElement.matches('input,textarea')) return; fitW = innerWidth; fit(); });
 /* ---------- views ---------- */
-const avatar = cls => ui.photo ? `<img class="av ${cls || ''}" src="${ui.photo}" alt="">` : `<div class="av ph ${cls || ''}">💗</div>`;
+const avatar = cls => ui.photo ? `<img class="av ${cls || ''}" src="${esc(ui.photo)}" alt="">` : `<div class="av ph ${cls || ''}">💗</div>`;
 const floaties = document.createElement('div'); floaties.className = 'floaties';
 floaties.innerHTML = ['💗', '💖', '✨', '💗', '💕', '✨', '💗'].map((x, i) => `<i style="left:${8 + i * 13}%;animation-delay:${i * 0.7}s;font-size:${16 + (i % 3) * 8}px">${x}</i>`).join('');
 document.body.prepend(floaties);
 function vLogin() {
   return `<div class="login fade">
-  <div class="photo">${ui.photo ? `<img src="${ui.photo}" alt="">` : '<div class="ph">💗</div>'}</div>
+  <div class="photo">${ui.photo ? `<img src="${esc(ui.photo)}" alt="">` : '<div class="ph">💗</div>'}</div>
   <h1>Welcome 💗</h1><div class="mute" style="text-align:center">Your very own gym buddy</div>
   <div class="card" style="margin-top:20px"><label class="small mute" for="code" style="font-weight:700">Your secret code</label>
-  <input id="code" class="codein" data-a="code" autocomplete="off" autocapitalize="off" spellcheck="false" value="${ui.code.replace(/"/g, '')}" placeholder="paste it here">
+  <input id="code" class="codein" data-a="code" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(ui.code)}" placeholder="paste it here">
   ${ui.err ? `<div class="err">${ui.err}</div>` : ''}
   <div style="height:12px"></div><button class="btn" data-a="enter" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Opening…' : 'Let me in'}</button>
   <div class="small mute" style="margin-top:12px;text-align:center">Only once. After this your phone remembers you.</div></div></div>`;
@@ -233,7 +260,7 @@ function weekStrip() {
     const d = new Date(m); d.setDate(m.getDate() + i); const k = ymd(d), wd = d.getDay();
     const isGym = gym.has(k), isSw = sw.has(k), planned = Object.values(P.days).some(x => x.weekday === wd);
     // a gym day opens what she did that day; any other past day toggles a forgotten swim
-    const tap = isGym ? `data-a="day" data-k="${k}" aria-label="See ${DAYN[wd]}'s workout"` : k <= t ? `data-a="swimday" data-k="${k}" aria-label="${isSw ? 'Undo swim' : 'Log a swim'} on ${DAYN[wd]}"` : '';
+    const tap = isGym ? `data-a="day" data-k="${esc(k)}" aria-label="See ${DAYN[wd]}'s workout"` : k <= t ? `data-a="swimday" data-k="${esc(k)}" aria-label="${isSw ? 'Undo swim' : 'Log a swim'} on ${DAYN[wd]}"` : '';
     h += `<div class="dayc">${DL[wd]}<div ${tap} class="dot ${isGym ? 'gym' : isSw ? 'swim' : planned ? 'plan' : ''} ${k === t ? 'today' : ''}" ${tap ? 'role="button"' : ''}>${isGym ? '✓' : isSw ? '🏊' : ''}</div></div>`;
   }
   return h + '</div>';
@@ -249,10 +276,10 @@ function vHome() {
   if (holdProgress()) h += `<div class="safety">Your last two workouts left you sore. Repeat last time's weights today. No increases.</div>`;
   if (sess) {
     const d = P.days[sess.day];
-    h += `<div class="card"><span class="tag">In progress</span><h2 style="margin-top:10px">Day ${sess.day} · ${d.name}</h2><div class="mute small">Pick up where you left off.</div><div style="height:14px"></div><button class="btn" data-a="cont">Keep going 💗</button><div class="foot" style="margin-top:12px"><button class="link small" data-a="discard">Discard this workout</button></div></div>`;
+    h += `<div class="card"><span class="tag">In progress</span><h2 style="margin-top:10px">Day ${Number(sess.day)} · ${esc(d.name)}</h2><div class="mute small">Pick up where you left off.</div><div style="height:14px"></div><button class="btn" data-a="cont">Keep going 💗</button><div class="foot" style="margin-top:12px"><button class="link small" data-a="discard">Discard this workout</button></div></div>`;
   } else if (dayNum && !did) {
     const d = P.days[dayNum];
-    h += `<div class="card"><span class="tag">Today · Day ${dayNum}</span><h2 style="margin-top:10px">${d.name}</h2><div class="mute small">About 50 minutes. Rest 60 to 90 seconds between sets.</div><div style="height:14px"></div><button class="btn" data-a="start" data-k="${dayNum}">Let's go 💗</button>${planList(dayNum)}</div>`;
+    h += `<div class="card"><span class="tag">Today · Day ${dayNum}</span><h2 style="margin-top:10px">${d.name}</h2><div class="mute small">About 50 minutes. Rest 60 to 90 seconds between sets.</div><div style="height:14px"></div><button class="btn" data-a="start" data-k="${esc(dayNum)}">Let's go 💗</button>${planList(dayNum)}</div>`;
   } else if (did) {
     h += `<div class="card"><span class="tag" style="background:var(--sage-l);color:var(--sage)">Done</span><h2 style="margin-top:10px">Workout done. So proud of you 💗</h2><div class="mute small">Rest up. See you next time.</div></div>`;
   } else {
@@ -267,7 +294,7 @@ function vHome() {
 /* preview of today's main moves, so she can learn them before she gets to the gym */
 function planList(day) {
   return `<div class="plan"><div class="planh"><b>Today's plan</b><span class="small mute">Tap one to learn it</span></div>`
-    + P.days[day].main.map(id => { const e = E(id); return `<button class="prow" data-a="how" data-k="${id}"><span class="pn">${e.name}<small>${kindOf(e, id)}</small></span><span class="ps">${planTxt(id)}</span><span class="pc" aria-hidden="true">›</span></button>`; }).join('')
+    + P.days[day].main.map(id => { const e = E(id); return `<button class="prow" data-a="how" data-k="${esc(id)}"><span class="pn">${e.name}<small>${kindOf(e, id)}</small></span><span class="ps">${planTxt(id)}</span><span class="pc" aria-hidden="true">›</span></button>`; }).join('')
     + `<div class="small mute" style="margin-top:8px">Plus a bike and wrist warm-up first, and wrist moves at the end.</div></div>`;
 }
 function footer() {
@@ -286,11 +313,11 @@ function vExercise(sess) {
   const swapped = it.orig !== it.id, main = it.block === 'Main';
   let target = '', lastTxt = '';
   if (e.kind === 'timed') { target = e.mins ? e.mins + ' min' : `${n} × ${e.secs} s${side}`; }
-  else if (hasWeight(e)) { target = `${n} × ${rng} at ${fmt(L.sets[0].w)} kg`; lastTxt = last ? `${fmt(last[0].w)} kg × ${last.map(x => x.r).join(', ')}` : 'First time'; }
-  else { target = `${n} × ${rng}${side}`; lastTxt = last ? last.map(x => x.r).join(', ') + ' reps' : 'First time'; }
+  else if (hasWeight(e)) { target = `${n} × ${rng} at ${fmt(L.sets[0].w)} kg`; lastTxt = last ? `${fmt(last[0].w)} kg × ${last.map(x => Number(x.r)).join(', ')}` : 'First time'; }
+  else { target = `${n} × ${rng}${side}`; lastTxt = last ? last.map(x => Number(x.r)).join(', ') + ' reps' : 'First time'; }
   let h = `<div class="fade"><div class="top"><button class="x" data-a="go" data-k="home" aria-label="Back to home">✕</button><div class="segs">${list.map((x, i) => `<div class="seg ${i === pos ? 'cur' : stat(sess, x.id) !== 'todo' ? 'done' : ''}"></div>`).join('')}</div><button class="ovb" data-a="sheet" data-k="overview" aria-label="See all exercises">☰ ${pos + 1}/${list.length}</button>${avatar('sm')}</div>`;
   h += `<div class="safety">Stop if your fingers tingle or pain goes over 3 out of 10.</div>`;
-  const swapBtn = main ? `<button class="btn ghost sm vbtn" data-a="${swapped ? 'unswap' : 'sheet'}" data-k="swap" ${swapped ? `aria-label="Undo swap, back to ${E(it.orig).name.toLowerCase()}"` : 'aria-label="Machine busy or missing? Swap this exercise"'}>${swapped ? '↩ Undo' : '⇄ Swap'}</button>` : '';
+  const swapBtn = main ? `<button class="btn ghost sm vbtn" data-a="${swapped ? 'unswap' : 'sheet'}" data-k="swap" ${swapped ? `aria-label="Undo swap, back to ${esc(E(it.orig).name.toLowerCase())}"` : 'aria-label="Machine busy or missing? Swap this exercise"'}>${swapped ? '↩ Undo' : '⇄ Swap'}</button>` : '';
   h += `<div class="exhead"><span class="tag">${swapped ? '⇄ Swapped' : it.block}</span><span class="exbtns">${swapBtn}${it.id !== 'bike' ? `<button class="btn ghost sm vbtn" data-a="video">▶ ${ui.video ? 'Hide' : 'Watch how'}</button>` : ''}</span></div><h1 class="exname">${e.name}</h1><div>${e.how}</div>`;
   if (cues) h += `<div class="cue">${cues}</div>`;
   if (e.note) h += `<div class="cue">${e.note}</div>`;
@@ -345,12 +372,12 @@ function sessionStats(sess) {
 }
 function vFinish(sess) {
   const st = sessionStats(sess);
-  return `<div class="fade fin" style="text-align:center"><div class="photo">${ui.photo ? `<img src="${ui.photo}" alt="">` : '<div class="ph">💗</div>'}<span class="badge">🎉</span></div>
+  return `<div class="fade fin" style="text-align:center"><div class="photo">${ui.photo ? `<img src="${esc(ui.photo)}" alt="">` : '<div class="ph">💗</div>'}<span class="badge">🎉</span></div>
   <h1>You did it! 💗</h1><div class="mute">${st.sets} set${st.sets === 1 ? '' : 's'} logged${st.skipped.length ? ' · ' + st.skipped.length + ' skipped' : ''}. So proud of you.</div>
   <div class="card"><div class="mute small">Total lifted today 💪</div><div class="big"><span id="cnt" data-to="${st.vol}">0</span><span style="font-size:24px"> kg</span></div></div>
-  ${st.bests.length ? `<div class="card" style="text-align:left"><b>New personal best 🏅</b><ul class="clean">${st.bests.map(b => `<li>${b}</li>`).join('')}</ul></div>` : ''}
-  ${st.skipped.length ? `<div class="mute small">Skipped: ${st.skipped.join(', ')}</div>` : ''}
-  ${st.open.length ? `<div class="mute small" style="margin-top:6px">Not done yet: ${st.open.join(', ')}. <button class="link" data-a="sheet" data-k="overview">Go back to one</button></div>` : ''}
+  ${st.bests.length ? `<div class="card" style="text-align:left"><b>New personal best 🏅</b><ul class="clean">${st.bests.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>` : ''}
+  ${st.skipped.length ? `<div class="mute small">Skipped: ${esc(st.skipped.join(', '))}</div>` : ''}
+  ${st.open.length ? `<div class="mute small" style="margin-top:6px">Not done yet: ${esc(st.open.join(', '))}. <button class="link" data-a="sheet" data-k="overview">Go back to one</button></div>` : ''}
   <div class="card" style="text-align:left"><b>Any arm or back pain?</b><div class="opts"><button class="opt ${sess.pain === 'none' ? 'on' : ''}" data-a="pain" data-k="none">None</button><button class="opt ${sess.pain === 'mild' ? 'on' : ''}" data-a="pain" data-k="mild">Mild</button><button class="opt bad ${sess.pain === 'bad' ? 'on' : ''}" data-a="pain" data-k="bad">Bad</button></div><div class="mute small">Optional. It helps the app decide whether to raise weights next time.</div></div></div>
   <div class="bar"><button class="btn ghost" data-a="back">Back</button><button class="btn sage" data-a="save">Save workout 💗</button></div>`;
 }
@@ -384,9 +411,9 @@ function chartSvg(pts, unit) {
   const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#EDE5DC"/><text x="${pl - 6}" y="${y(v) + 4}" font-size="11" fill="#8A7F77" text-anchor="end">${fmt(v)}</text>`).join('');
   const bestV = Math.max(...pts.map(p => p.v));
   const dots = pts.map((p, i) => `<g data-a="pt" data-k="${i}" style="cursor:pointer"><circle cx="${x(i)}" cy="${y(p.v)}" r="18" fill="transparent"/><circle class="pt" style="animation-delay:${i * 90}ms" cx="${x(i)}" cy="${y(p.v)}" r="${i === pts.length - 1 ? 6 : 4}" fill="${i === pts.length - 1 ? '#FF6B8B' : '#fff'}" stroke="#FF6B8B" stroke-width="3"/></g>`).join('')
-    + (ui.pt != null && pts[ui.pt] ? (() => { const p = pts[ui.pt], px = Math.min(W - 60, Math.max(60, x(ui.pt))); return `<g><rect x="${px - 52}" y="${Math.max(2, y(p.v) - 44)}" width="104" height="30" rx="10" fill="#FF6B8B"/><text x="${px}" y="${Math.max(2, y(p.v) - 44) + 19}" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">${fmt(p.v)} ${unit} · ${fd(p.d)}</text></g>`; })() : '')
+    + (ui.pt != null && pts[ui.pt] ? (() => { const p = pts[ui.pt], px = Math.min(W - 60, Math.max(60, x(ui.pt))); return `<g><rect x="${px - 52}" y="${Math.max(2, y(p.v) - 44)}" width="104" height="30" rx="10" fill="#FF6B8B"/><text x="${px}" y="${Math.max(2, y(p.v) - 44) + 19}" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">${fmt(p.v)} ${unit} · ${esc(fd(p.d))}</text></g>`; })() : '')
     + (pts.length > 1 ? (() => { const i = pts.findIndex(p => p.v === bestV); return `<text x="${x(i)}" y="${y(bestV) - 12}" font-size="10.5" font-weight="800" fill="#4DBF9B" text-anchor="middle">BEST</text>`; })() : '');
-  const lab = `<text x="${x(0)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="${pts.length > 1 ? 'start' : 'middle'}">${fd(pts[0].d)}</text>` + (pts.length > 1 ? `<text x="${x(pts.length - 1)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="end">${fd(pts[pts.length - 1].d)}</text>` : '');
+  const lab = `<text x="${x(0)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="${pts.length > 1 ? 'start' : 'middle'}">${esc(fd(pts[0].d))}</text>` + (pts.length > 1 ? `<text x="${x(pts.length - 1)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="end">${esc(fd(pts[pts.length - 1].d))}</text>` : '');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6B8B" stop-opacity=".25"/><stop offset="1" stop-color="#FF6B8B" stop-opacity="0"/></linearGradient></defs>${grid}${pts.length > 1 ? `<path d="${area}" fill="url(#g)"/><path d="${line}" fill="none" stroke="#FF6B8B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}${dots}${lab}</svg>`;
 }
 const shortDate = d => { const t = parse(d); return t.getDate() + ' ' + t.toLocaleString('en', { month: 'short' }); };
@@ -424,7 +451,7 @@ function vProgress() {
     if (!i || L[i - 1].kind !== l.kind) h += `<div class="grp">${groups[l.kind]}</div>`;
     const open = ui.chart === l.id;
     const badge = l.pts.length === 1 ? '<span class="gain new">new</span>' : l.gain > 0 ? `<span class="gain up">+${amt(l.gain, l.unit)}</span>` : l.gain < 0 ? `<span class="gain">${amt(l.gain, l.unit)}</span>` : '<span class="gain">same</span>';
-    h += `<button class="lift ${open ? 'open' : ''}" data-a="chart" data-k="${l.id}" aria-expanded="${open}"><span class="ln"><b>${l.e.name}</b><span class="small mute">Now ${amt(l.now, l.unit)}</span></span>${spark(l.pts)}${badge}</button>`;
+    h += `<button class="lift ${open ? 'open' : ''}" data-a="chart" data-k="${esc(l.id)}" aria-expanded="${open}"><span class="ln"><b>${l.e.name}</b><span class="small mute">Now ${amt(l.now, l.unit)}</span></span>${spark(l.pts)}${badge}</button>`;
     if (open) h += `<div class="liftd ${ui.chartNew ? 'anew' : ''}"><div class="mute small">${l.kind === 0 ? 'Heaviest weight each workout' : l.kind === 2 ? 'Holds done each workout' : 'Best reps in a set'}. Tap a dot for details.</div>${chartSvg(l.pts, l.unit)}<div class="flb">First: <b>${amt(l.first, l.unit)}</b> · Now: <b>${amt(l.now, l.unit)}</b> · Best: <b>${amt(l.best, l.unit)}</b></div></div>`;
   });
   h += `</div>`;
@@ -435,8 +462,8 @@ function vProgress() {
     : !nb && !nm ? `No pain reported in your last ${ans.length} workout${ans.length === 1 ? '' : 's'} 💗`
     : `Mostly OK: ${[nm ? nm + ' mild' : '', nb ? nb + ' bad' : ''].filter(Boolean).join(' and ')} in your last ${ans.length}. If it keeps coming back, check <button class="link" data-a="sheet" data-k="doctor">when to see a doctor</button>.`;
   // recent workouts: tap one to see exactly what she did
-  h += `<div class="card"><b>Recent workouts 📖</b><div class="mute small">Tap one to see what you did.</div>${D.slice(-6).reverse().map(s => `<button class="lift" data-a="day" data-k="${s.date}"><span class="ln"><b>${shortDate(s.date)} · Day ${s.day}</b><span class="small mute">${P.days[s.day] ? P.days[s.day].name : ''} · ${sessionStats(s).sets} sets</span></span><i class="pdot p-${s.pain || 'na'}" aria-hidden="true"></i><span class="pc" aria-hidden="true">›</span></button>`).join('')}</div>`;
-  h += `<div class="card"><b>How your body felt 🌷</b><div class="pain">${R.map(s => `<div><i class="p-${s.pain || 'na'}"></i><span>${shortDate(s.date)}</span></div>`).join('')}</div><div class="legend small mute"><span><i class="p-none"></i>None</span><span><i class="p-mild"></i>Mild</span><span><i class="p-bad"></i>Bad</span><span><i class="p-na"></i>Not answered</span></div><div style="margin-top:8px">${msg}</div></div>`;
+  h += `<div class="card"><b>Recent workouts 📖</b><div class="mute small">Tap one to see what you did.</div>${D.slice(-6).reverse().map(s => `<button class="lift" data-a="day" data-k="${esc(s.date)}"><span class="ln"><b>${esc(shortDate(s.date))} · Day ${Number(s.day)}</b><span class="small mute">${P.days[s.day] ? esc(P.days[s.day].name) : ''} · ${Number(sessionStats(s).sets)} sets</span></span><i class="pdot p-${esc(s.pain || 'na')}" aria-hidden="true"></i><span class="pc" aria-hidden="true">›</span></button>`).join('')}</div>`;
+  h += `<div class="card"><b>How your body felt 🌷</b><div class="pain">${R.map(s => `<div><i class="p-${esc(s.pain || 'na')}"></i><span>${esc(shortDate(s.date))}</span></div>`).join('')}</div><div class="legend small mute"><span><i class="p-none"></i>None</span><span><i class="p-mild"></i>Mild</span><span><i class="p-bad"></i>Bad</span><span><i class="p-na"></i>Not answered</span></div><div style="margin-top:8px">${msg}</div></div>`;
   return h + bodyCard() + `</div>${footer()}${nav('progress')}`;
 }
 /* optional body diary: dated kg (and waist cm) entries in S.body. No goals, no judgement, no red/green. */
@@ -444,7 +471,7 @@ function bodyCard() {
   const B = (S.body || []).filter(x => x && x.d && x.kg), last = B[B.length - 1];
   let h = `<div class="card"><b>Body check-in 🌸</b> <span class="small mute">optional</span><div class="mute small">Just a diary for you. Bodies change a little day to day, and that's okay.</div>
   <div class="bin"><label class="num"><input inputmode="decimal" data-a="bkg" value="${esc(ui.bkg)}" placeholder="–" aria-label="Weight in kg"><span class="unit">kg</span></label><label class="num"><input inputmode="decimal" data-a="bwaist" value="${esc(ui.bwaist)}" placeholder="–" aria-label="Waist in cm, optional"><span class="unit">waist cm (optional)</span></label><button class="btn sm" data-a="bodysave">Save</button></div>`;
-  if (last) h += (B.length > 1 ? bodySvg(B) : '') + `<div class="small mute" style="margin-top:6px">Last: <b>${fmt(last.kg)} kg</b>${last.waist ? ` · waist ${fmt(last.waist)} cm` : ''} · ${shortDate(last.d)} · <button class="link" data-a="bodyundo">remove</button></div>`;
+  if (last) h += (B.length > 1 ? bodySvg(B) : '') + `<div class="small mute" style="margin-top:6px">Last: <b>${fmt(last.kg)} kg</b>${last.waist ? ` · waist ${fmt(last.waist)} cm` : ''} · ${esc(shortDate(last.d))} · <button class="link" data-a="bodyundo">remove</button></div>`;
   return h + `</div>`;
 }
 function bodySvg(B) {
@@ -452,7 +479,7 @@ function bodySvg(B) {
   let lo = Math.min(...vs), hi = Math.max(...vs); if (hi - lo < 2) { const m = (hi + lo) / 2; lo = m - 1; hi = m + 1; }
   const xy = (p, i) => [8 + i * (W - 16) / (pts.length - 1), 8 + (1 - (p.kg - lo) / (hi - lo)) * (H - 26)];
   const last = xy(pts[pts.length - 1], pts.length - 1);
-  return `<svg class="bchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight entries over time"><polyline points="${pts.map((p, i) => xy(p, i).map(n => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4"/><text x="8" y="${H - 3}">${shortDate(pts[0].d)}</text><text x="${W - 8}" y="${H - 3}" text-anchor="end">${shortDate(pts[pts.length - 1].d)}</text></svg>`;
+  return `<svg class="bchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight entries over time"><polyline points="${pts.map((p, i) => xy(p, i).map(n => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4"/><text x="8" y="${H - 3}">${esc(shortDate(pts[0].d))}</text><text x="${W - 8}" y="${H - 3}" text-anchor="end">${esc(shortDate(pts[pts.length - 1].d))}</text></svg>`;
 }
 
 /* ---------- sheets ---------- */
@@ -462,8 +489,8 @@ function vSheet(isNew) {
   if (k === 'doctor') b = `<h2>When to see a doctor 🩺</h2><ul class="clean"><li>Numbness during the day, not just at night</li><li>Your hand feels weak or clumsy</li><li>You drop things</li><li>The muscle between your thumb and index finger looks smaller</li></ul><div class="mute small">This is a general beginner plan, not medical advice.</div>`;
   else if (k === 'notes' || k === 'intro') b = `<h2>${k === 'intro' ? 'Before you start 💗' : 'Safety notes 💗'}</h2><ul class="clean"><li>Hold every handle loosely. Never squeeze.</li><li>Stop if your ring or little finger tingles, or pain goes above 3 out of 10.</li><li>On two-handed machines, your right arm sets the weight.</li><li>Sleep with your right elbow mostly straight. A loose towel wrap works.</li><li>First sessions should feel easy. Stop with 4 or more reps left.</li></ul>`;
   else if (k === 'request') { if (!ui.reqs) loadReqs(); const ST = { new: 'Sent 💌', working: 'Working on it ✨', done: 'Added 🎉', flagged: 'Eugene is looking 👀' };
-    b = `<h2>Suggest a change 💌</h2><div class="mute small">Want something different on this site? Tell me. If it makes sense, it gets added.</div><textarea class="reqin" data-a="draft" rows="4" maxlength="1000" placeholder="e.g. Make the buttons bigger">${(ui.draft || '').replace(/</g, '&lt;')}</textarea><div style="height:10px"></div><button class="btn sm" data-a="sendreq" ${ui.sending ? 'disabled' : ''}>${ui.sending ? 'Sending…' : 'Send'}</button>${ui.reqs && ui.reqs.length ? '<div style="margin-top:16px"><b class="small">Your requests</b>' + ui.reqs.map(r => `<div class="reqrow"><span>${r.body.replace(/</g, '&lt;').slice(0, 90)}</span><em>${ST[r.status] || r.status}</em></div>`).join('') + '</div>' : ''}`; }
-  else if (k === 'pick') b = `<h2>Pick a workout 💪</h2>` + Object.keys(P.days).map(d => `<button class="btn ghost" style="margin:8px 0;justify-content:flex-start;padding:0 20px" data-a="start" data-k="${d}">Day ${d} · ${P.days[d].name}</button>`).join('');
+    b = `<h2>Suggest a change 💌</h2><div class="mute small">Want something different on this site? Tell me. If it makes sense, it gets added.</div><textarea class="reqin" data-a="draft" rows="4" maxlength="1000" placeholder="e.g. Make the buttons bigger">${esc(ui.draft || '')}</textarea><div style="height:10px"></div><button class="btn sm" data-a="sendreq" ${ui.sending ? 'disabled' : ''}>${ui.sending ? 'Sending…' : 'Send'}</button>${ui.reqs && ui.reqs.length ? '<div style="margin-top:16px"><b class="small">Your requests</b>' + ui.reqs.map(r => `<div class="reqrow"><span>${esc(String(r.body).slice(0, 90))}</span><em>${esc(ST[r.status] || r.status)}</em></div>`).join('') + '</div>' : ''}`; }
+  else if (k === 'pick') b = `<h2>Pick a workout 💪</h2>` + Object.keys(P.days).map(d => `<button class="btn ghost" style="margin:8px 0;justify-content:flex-start;padding:0 20px" data-a="start" data-k="${esc(d)}">Day ${esc(d)} · ${esc(P.days[d].name)}</button>`).join('');
   else if (k === 'backup') b = `<h2>Backup 💾</h2><div class="mute small">Everything is saved on this phone. Download a copy now and then, or restore one.</div><div style="height:12px"></div><button class="btn ghost sm" data-a="export">Download backup</button><div style="height:8px"></div><label class="btn ghost sm" style="cursor:pointer">Restore backup<input type="file" accept="application/json" data-a="import" hidden></label>`;
   else if (k === 'how' && E(ui.how)) { const e = E(ui.how), cues = (e.cue || '').split(' ').filter(Boolean).map(c => P.cues[c]).join(' '), note = (S.notes || {})[ui.how];
     b = `<span class="tag">${kindOf(e, ui.how)}</span><h2 style="margin-top:10px">${e.name}</h2><div class="mute small">${planTxt(ui.how)}${e.tempo ? ` · Tempo ${e.tempo}` : ''}</div><div style="margin-top:8px">${e.how}</div>${cues ? `<div class="cue">${cues}</div>` : ''}${e.note ? `<div class="cue">${e.note}</div>` : ''}${note ? `<div class="small" style="margin-top:8px">🔧 My setup: <b>${esc(note)}</b></div>` : ''}${video(e)}`; }
@@ -475,13 +502,13 @@ function vSheet(isNew) {
     else if (k === 'swap') {
       const al = altsFor(s, it), lastMain = list.map(x => x.block).lastIndexOf('Main');
       b = `<h2>Machine busy or missing? 💗</h2><div class="mute small">Swap ${esc(e.name.toLowerCase())} for something similar, just for today. Your plan stays the same next time.</div>`;
-      b += al.length ? al.map(a => { const x = E(a.id), open = ui.altPrev === a.id; return `<div class="alt"><div class="altt"><b>${x.name}</b><span class="small mute">${kindOf(x, a.id)}</span></div>${a.why ? `<div class="small">${a.why}</div>` : ''}<div class="small mute">${planTxt(a.id)}</div>${open ? `<div class="small" style="margin-top:6px">${x.how}</div>${video(x)}` : ''}<div class="altb"><button class="btn ghost sm" data-a="altprev" data-k="${a.id}">${open ? 'Hide' : '▶ Watch how'}</button><button class="btn sm" data-a="useswap" data-k="${a.id}">Use this</button></div></div>`; }).join('')
+      b += al.length ? al.map(a => { const x = E(a.id), open = ui.altPrev === a.id; return `<div class="alt"><div class="altt"><b>${x.name}</b><span class="small mute">${kindOf(x, a.id)}</span></div>${a.why ? `<div class="small">${a.why}</div>` : ''}<div class="small mute">${planTxt(a.id)}</div>${open ? `<div class="small" style="margin-top:6px">${x.how}</div>${video(x)}` : ''}<div class="altb"><button class="btn ghost sm" data-a="altprev" data-k="${esc(a.id)}">${open ? 'Hide' : '▶ Watch how'}</button><button class="btn sm" data-a="useswap" data-k="${esc(a.id)}">Use this</button></div></div>`; }).join('')
         : `<div class="card small">There's no safe swap for this one in your plan. That's okay 💗</div>`;
       if (pos < lastMain) b += `<div class="alt"><div class="altt"><b>Or do it later</b></div><div class="small">Do the next one first. This one moves to the end of the main part, so you can come back when it's free.</div><div class="altb"><button class="btn ghost sm" data-a="later">⏭ Do it later</button></div></div>`;
     } else {
       const nd = list.filter(x => stat(s, x.id) !== 'todo').length, ic = { done: '✓', skipped: '↷', todo: '' };
-      b = `<h2>All exercises 📋</h2><div class="mute small">${nd} of ${list.length} done. Machine taken? Tap another one to do it first, then come back.</div>`
-        + list.map((x, i) => { const st = stat(s, x.id), c = i === pos && ui.view === 'ex'; return `${!i || list[i - 1].block !== x.block ? `<div class="grp">${x.block}</div>` : ''}<button class="ovrow ${st} ${c ? 'cur' : ''}" data-a="jump" data-k="${i}"><i>${c ? '▶' : ic[st]}</i><span class="ln"><b>${E(x.id).name}</b>${x.id !== x.orig ? `<span class="small mute">instead of ${E(x.orig).name.toLowerCase()}</span>` : ''}</span><span class="small mute">${st === 'skipped' ? 'skipped' : st === 'done' ? okSets(s, x.id).length + '/' + (s.log[x.id].sets.length) + ' sets' : c ? 'now' : ''}</span></button>`; }).join('');
+      b = `<h2>All exercises 📋</h2><div class="mute small">${Number(nd)} of ${list.length} done. Machine taken? Tap another one to do it first, then come back.</div>`
+        + list.map((x, i) => { const st = stat(s, x.id), c = i === pos && ui.view === 'ex'; return `${!i || list[i - 1].block !== x.block ? `<div class="grp">${x.block}</div>` : ''}<button class="ovrow ${st} ${c ? 'cur' : ''}" data-a="jump" data-k="${i}"><i>${c ? '▶' : ic[st]}</i><span class="ln"><b>${esc(E(x.id).name)}</b>${x.id !== x.orig ? `<span class="small mute">instead of ${esc(E(x.orig).name.toLowerCase())}</span>` : ''}</span><span class="small mute">${st === 'skipped' ? 'skipped' : st === 'done' ? Number(okSets(s, x.id).length) + '/' + Number(s.log[x.id].sets.length) + ' sets' : c ? 'now' : ''}</span></button>`; }).join('');
     }
   }
   return `<div class="sheet ${isNew ? 'anew' : ''}" data-a="closesheet"><div data-stop>${b}<div style="height:16px"></div><button class="btn ${k === 'setup' ? 'ghost' : ''}" data-a="closesheet">${k === 'intro' ? 'Got it' : 'Close'}</button></div></div>`;
@@ -489,22 +516,22 @@ function vSheet(isNew) {
 /* what she did on one day: every exercise with kg × reps, skipped, pain answer and swim */
 function setsTxt(e, ok) {
   if (e.kind === 'timed') return e.mins ? e.mins + ' min ✓' : `${ok.length} × ${e.secs} s`;
-  if (!hasWeight(e)) return ok.map(x => x.r).join(', ') + ' reps';
+  if (!hasWeight(e)) return ok.map(x => Number(x.r)).join(', ') + ' reps';
   const g = []; ok.forEach(x => { const l = g[g.length - 1]; l && l.w === x.w ? l.r.push(x.r) : g.push({ w: x.w, r: [x.r] }); });
-  return g.map(x => `${fmt(x.w)} kg × ${x.r.join(', ')}`).join(' · ');
+  return g.map(x => `${fmt(x.w)} kg × ${x.r.map(Number).join(', ')}`).join(' · ');
 }
 function vDay(d) {
   const ss = done().filter(x => x.date === d), swam = S.swims.includes(d), PN = { none: 'None', mild: 'Mild', bad: 'Bad' };
-  let b = `<h2>${DAYN[parse(d).getDay()]} ${shortDate(d)} 📖</h2>`;
+  let b = `<h2>${esc(DAYN[parse(d).getDay()])} ${esc(shortDate(d))} 📖</h2>`;
   if (!ss.length) b += `<div class="mute">No workout logged this day.</div>`;
   ss.forEach(s => {
-    b += `<div class="mute small" style="margin-top:4px">Day ${s.day} · ${P.days[s.day] ? P.days[s.day].name : ''}</div><div class="daysum">` + sessIds(s).map(it => {
+    b += `<div class="mute small" style="margin-top:4px">Day ${Number(s.day)} · ${P.days[s.day] ? esc(P.days[s.day].name) : ''}</div><div class="daysum">` + sessIds(s).map(it => {
       const e = E(it.id), L = s.log && s.log[it.id], ok = okSets(s, it.id);
       const res = L && L.skipped ? '<em>skipped</em>' : ok.length ? setsTxt(e, ok) : '<em>not logged</em>';
-      return `<div class="drow ${ok.length ? '' : 'off'}"><span>${e.name}${it.id !== it.orig ? ` <small>(swap)</small>` : ''}</span><span>${res}</span></div>`;
-    }).join('') + `</div><div class="small" style="margin-top:8px">Arm or back pain: <b>${PN[s.pain] || 'not answered'}</b></div>`;
+      return `<div class="drow ${ok.length ? '' : 'off'}"><span>${esc(e.name)}${it.id !== it.orig ? ` <small>(swap)</small>` : ''}</span><span>${res}</span></div>`;
+    }).join('') + `</div><div class="small" style="margin-top:8px">Arm or back pain: <b>${esc(PN[s.pain] || 'not answered')}</b></div>`;
   });
-  return b + `<div style="height:10px"></div><button class="btn ghost sm" data-a="swimday" data-k="${d}">${swam ? '🏊 Swam this day ✓ (tap to undo)' : '🏊 I swam this day too'}</button>`;
+  return b + `<div style="height:10px"></div><button class="btn ghost sm" data-a="swimday" data-k="${esc(d)}">${swam ? '🏊 Swam this day ✓ (tap to undo)' : '🏊 I swam this day too'}</button>`;
 }
 function vRest() {
   if (ui.view !== 'ex' || ui.restEnd < Date.now()) return '';
@@ -631,7 +658,7 @@ const A = {
   },
   import(_, el) {
     const f = el.files[0]; if (!f) return; const r = new FileReader();
-    r.onload = () => { try { const d = JSON.parse(r.result); if (!Array.isArray(d.sessions)) throw 0; if (!Array.isArray(d.swims)) d.swims = []; S = d; save(); ui.sheet = null; render(); toast('Restored'); } catch (e) { toast('That file did not work'); } };
+    r.onload = () => { try { const d = cleanSnap(JSON.parse(r.result)); if (!d) throw 0; S = d; save(); ui.sheet = null; render(); toast('Restored'); } catch (e) { toast('That file did not work'); } };
     r.readAsText(f);
   }
 };
