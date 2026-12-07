@@ -62,11 +62,13 @@ async function doLogin(code) {
   try {
     const d = await sb('/auth/v1/signup', { method: 'POST', body: {} });
     setAuth({ access: d.access_token, refresh: d.refresh_token, exp: d.expires_at });
-    await sb('/rest/v1/rpc/claim', { method: 'POST', token: AUTH.access, body: { invite: code } });
+    const res = await sb('/rest/v1/rpc/claim', { method: 'POST', token: AUTH.access, body: { invite: code } });
+    if (res === 'locked') throw new Error('locked');
+    if (!['athlete', 'tester', 'admin'].includes(res)) throw new Error('invalid invite');
     ui.busy = false; ui.view = 'home'; render(); toast('Welcome 💗', 'ready'); pull();
   } catch (e) {
     setAuth(null); ui.busy = false;
-    ui.err = /invalid invite/.test(e.message) ? "That code doesn't look right. Check it with Eugene." : navigator.onLine ? 'Something went wrong. Try again.' : 'You need signal for this one time.';
+    ui.err = /locked/.test(e.message) ? 'Too many tries. Wait a little and try again.' : /invalid invite/.test(e.message) ? "That code doesn't look right. Check it with Eugene." : navigator.onLine ? 'Something went wrong. Try again.' : 'You need signal for this one time.';
     render();
   }
 }
