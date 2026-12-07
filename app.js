@@ -58,24 +58,22 @@ async function doLogin(code) {
     const d = await sb('/auth/v1/signup', { method: 'POST', body: {} });
     setAuth({ access: d.access_token, refresh: d.refresh_token, exp: d.expires_at });
     await sb('/rest/v1/rpc/claim', { method: 'POST', token: AUTH.access, body: { invite: code } });
-    ui.busy = false; ui.view = 'home'; render(); toast('Welcome 💗', 'ready'); pull(); unlockPhoto(code);
+    ui.busy = false; ui.view = 'home'; render(); toast('Welcome 💗', 'ready'); pull();
   } catch (e) {
     setAuth(null); ui.busy = false;
     ui.err = /invalid invite/.test(e.message) ? "That code doesn't look right. Check it with Eugene." : navigator.onLine ? 'Something went wrong. Try again.' : 'You need signal for this one time.';
     render();
   }
 }
-/* Her photo is not stored in the public site. It ships encrypted (her.enc) and is unlocked with her own code, then kept only on her phone. */
-async function unlockPhoto(code) {
-  if (ui.photo || !code || code.length < 8 || !crypto.subtle) return;
+/* Her photo lives in Supabase Storage (public bucket), not in this repo. A copy is cached on the phone so it also shows offline. */
+const PHOTO = SB + '/storage/v1/object/public/site/her.jpg';
+async function cachePhoto() {
+  if (localStorage.getItem('gymbuddy.photo')) return;
   try {
-    const b = new Uint8Array(await (await fetch('her.enc')).arrayBuffer()), enc = new TextEncoder();
-    const km = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveKey']);
-    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b.slice(0, 16), iterations: 200000, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, k, b.slice(28));
-    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(new Blob([pt], { type: 'image/jpeg' })); });
-    ui.photo = url; try { localStorage.setItem('gymbuddy.photo', url); } catch (e) {} render();
-  } catch (e) { /* wrong code or offline: placeholder stays */ }
+    const b = await (await fetch(PHOTO)).blob();
+    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+    localStorage.setItem('gymbuddy.photo', url); ui.photo = url;
+  } catch (e) {}
 }
 async function loadReqs() { try { ui.reqs = await sb('/rest/v1/requests?select=id,body,status,created_at&order=created_at.desc&limit=6', { token: await tok() }); render(); } catch (e) {} }
 async function sendReq() {
@@ -140,7 +138,7 @@ function ensureSets(sess, id) {
 }
 
 /* ---------- UI state ---------- */
-const ui = { photo: localStorage.getItem('gymbuddy.photo') || '', code: '', err: '', busy: false, draft: '', sending: false, reqs: null, key: '', pop: null, pt: null, view: 'home', sheet: null, video: false, chart: null, restEnd: 0, restTotal: 60 };
+const ui = { photo: localStorage.getItem('gymbuddy.photo') || PHOTO, code: '', err: '', busy: false, draft: '', sending: false, reqs: null, key: '', pop: null, pt: null, view: 'home', sheet: null, video: false, chart: null, restEnd: 0, restTotal: 60 };
 let restTimer = null;
 
 function render() {
@@ -489,16 +487,16 @@ $app.addEventListener('click', ev => {
   if (A[a]) { A[a](t.dataset.k, t); render(); }
 });
 $app.addEventListener('change', ev => { const t = ev.target.closest('[data-a]'); if (!t) return; if (t.dataset.a === 'type') { A.type(null, t); render(); } else if (t.dataset.a === 'import') A.import(null, t); });
-$app.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.a === 'code') { ui.code = t.value; clearTimeout(ui.pt2); ui.pt2 = setTimeout(() => unlockPhoto(ui.code.trim()), 350); } if (t.dataset && t.dataset.a === 'draft') ui.draft = t.value; });
+$app.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.a === 'code') { ui.code = t.value;   } if (t.dataset && t.dataset.a === 'draft') ui.draft = t.value; });
 $app.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.a === 'code') { ev.preventDefault(); doLogin(ui.code); } });
 $app.addEventListener('focusin', ev => { if (ev.target.matches('input[data-a="type"]')) ev.target.select(); });
 
 const hm = location.hash.match(/[#&]i=([\w-]+)/);
-if (hm) { history.replaceState(null, '', location.pathname + location.search); if (!AUTH) { ui.code = hm[1]; unlockPhoto(hm[1]); doLogin(hm[1]); } }
+if (hm) { history.replaceState(null, '', location.pathname + location.search); if (!AUTH) { ui.code = hm[1]; doLogin(hm[1]); } }
 if (AUTH) pull();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pull(); } else push(); });
 addEventListener('online', () => { push(); pull(); });
 setInterval(() => { if (dirty) push(); }, 30000);
-render();
+render(); cachePhoto();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
