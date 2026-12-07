@@ -229,3 +229,18 @@ h1.exname{margin-top:8px}
 /* small text links keep their look but get a 44px-tall hit area without changing layout */
 .foot .link,.dot[data-a]{position:relative}
 .foot .link::after,.dot[data-a]::after{content:"";position:absolute;inset:-12px -4px}
+
+/* Brighter candy pass */
+:root{--bg:#FFF0F6;--ink:#4A2142;--mute:#8A5A7E;--line:#FFD6E7;--coral:#FF5C9A;--coral-d:#F03D80;--sage:#3DD6A8;--sage-l:#FFE0EF;--sand:#FFE3F0;--amber:#FFC24D}
+body::before{background:radial-gradient(600px 320px at 90% -5%,#FFC6E0 0,transparent 70%),radial-gradient(520px 320px at -10% 20%,#D9ECFF 0,transparent 70%),radial-gradient(500px 300px at 60% 110%,#FFF1B8 0,transparent 70%)}
+.btn:not(.ghost):not(.sage){background:linear-gradient(135deg,#FF8FC0,#FF5C9A);box-shadow:0 8px 20px rgba(255,92,154,.4)}
+.btn.sage{background:linear-gradient(135deg,#6BEBC4,#3DD6A8)}
+.card{box-shadow:0 8px 28px rgba(255,92,154,.18)}
+.tag{background:#FFD9EA;color:#D12E7A}
+.wring .fg,.spark polyline{stroke:#FF5C9A}.spark circle,.dot.gym,.seg.done,.setrow.ok .check{background:#FF5C9A;border-color:#FF5C9A}.spark circle{fill:#FF5C9A}
+.hearts{color:#FF5C9A}
+@media (prefers-color-scheme:dark){
+ :root{--bg:#3A1B40;--card:#522A5C;--ink:#FFF0FA;--mute:#E3B4DC;--line:#6E3A78;--sand:#62306D;--sage-l:#6A2F66}
+ body::before{background:radial-gradient(600px 320px at 90% -5%,#8A3A86 0,transparent 70%),radial-gradient(520px 320px at -10% 20%,#33508F 0,transparent 70%)}
+ .tag,.gain.new{background:#7A357E;color:#FFC4E4}.hl{border-color:#7A357E}.check{background:var(--card)}
+}
