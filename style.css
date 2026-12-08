@@ -374,3 +374,8 @@ h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
 .target>div{min-height:81px;overflow:hidden}
 
 @media (max-height:800px){.bar .btn.prev{flex-basis:48px;width:48px;height:48px;min-height:48px;font-size:30px}}
+
+.mimg{display:block;width:auto;max-width:100%;height:auto;max-height:45vh;margin:10px auto 0;border-radius:16px;object-fit:contain;background:#0000000a}
+.sheet .small a{color:#C7385A;text-underline-offset:3px;overflow-wrap:anywhere}
+.exbtns{gap:6px;min-width:0}.exhead .vbtn{white-space:nowrap}
+@media (max-width:420px){.exhead .hw{display:none}.exhead .vbtn{padding:0 9px;font-size:14px}.exhead{gap:6px}}

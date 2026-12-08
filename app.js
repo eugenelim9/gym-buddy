@@ -203,6 +203,7 @@ function ensureSets(sess, id) {
 }
 
 /* ---------- UI state ---------- */
+let CRED = null;
 const ui = { photo: localStorage.getItem('gymbuddy.photo') || PHOTO, code: '', err: '', busy: false, draft: '', sending: false, reqs: null, key: '', sk: '', pop: null, pt: null, view: 'home', sheet: null, video: false, chart: null, chartNew: false, restEnd: 0, restTotal: 60, how: null, day: null, altPrev: null, bkg: '', bwaist: '' };
 let restTimer = null;
 
@@ -310,7 +311,7 @@ function planList(day) {
     + `<div class="small mute" style="margin-top:8px">Plus a bike and wrist warm-up first, and wrist moves at the end.</div></div>`;
 }
 function footer() {
-  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">When to see a doctor</button> · <button class="link" data-a="sheet" data-k="notes">Safety notes</button> · <button class="link" data-a="sheet" data-k="backup">Backup</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">💌 Suggest a change</button></div></div>`;
+  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">When to see a doctor</button> · <button class="link" data-a="sheet" data-k="notes">Safety notes</button> · <button class="link" data-a="sheet" data-k="backup">Backup</button> · <button class="link" data-a="sheet" data-k="credits">Photo credits</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">💌 Suggest a change</button></div></div>`;
 }
 function nav(on) {
   return `<div class="bar"><div class="nav" style="width:100%"><button class="btn ghost sm ${on === 'home' ? 'on' : ''}" data-a="go" data-k="home">Today</button><button class="btn ghost sm ${on === 'progress' ? 'on' : ''}" data-a="go" data-k="progress">Progress</button></div></div>`;
@@ -330,7 +331,7 @@ function vExercise(sess) {
   let h = `<div class="fade"><div class="top"><button class="x" data-a="go" data-k="home" aria-label="Back to home">✕</button><div class="segs">${list.map((x, i) => `<div class="seg ${i === pos ? 'cur' : stat(sess, x.id) !== 'todo' ? 'done' : ''}"></div>`).join('')}</div><button class="ovb" data-a="sheet" data-k="overview" aria-label="See all exercises">☰ ${pos + 1}/${list.length}</button>${avatar('sm')}</div>`;
   h += `<div class="safety">Stop if your fingers tingle or pain goes over 3 out of 10.</div>`;
   const swapBtn = main ? `<button class="btn ghost sm vbtn" data-a="${swapped ? 'unswap' : 'sheet'}" data-k="swap" ${swapped ? `aria-label="Undo swap, back to ${esc(E(it.orig).name.toLowerCase())}"` : 'aria-label="Machine busy or missing? Swap this exercise"'}>${swapped ? '↩ Undo' : '⇄ Swap'}</button>` : '';
-  h += `<div class="exhead"><span class="tag">${swapped ? '⇄ Swapped' : it.block}</span><span class="exbtns">${swapBtn}${it.id !== 'bike' ? `<button class="btn ghost sm vbtn" data-a="video">▶ ${ui.video ? 'Hide' : 'Watch how'}</button>` : ''}</span></div><h1 class="exname">${e.name}</h1><div>${e.how}</div>`;
+  h += `<div class="exhead"><span class="tag">${swapped ? '⇄ Swapped' : it.block}</span><span class="exbtns">${swapBtn}<button class="btn ghost sm vbtn" data-a="sheet" data-k="find" aria-label="Find the machine: see a photo">📷 Find it</button>${it.id !== 'bike' ? `<button class="btn ghost sm vbtn" data-a="video">▶ ${ui.video ? 'Hide' : 'Watch<span class="hw"> how</span>'}</button>` : ''}</span></div><h1 class="exname">${e.name}</h1><div>${e.how}</div>`;
   if (cues) h += `<div class="cue">${cues}</div>`;
   if (e.note) h += `<div class="cue">${e.note}</div>`;
   const note = (S.notes || {})[it.id];
@@ -494,6 +495,20 @@ function bodySvg(B) {
   return `<svg class="bchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight entries over time"><polyline points="${pts.map((p, i) => xy(p, i).map(n => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4"/><text x="8" y="${H - 3}">${esc(shortDate(pts[0].d))}</text><text x="${W - 8}" y="${H - 3}" text-anchor="end">${esc(shortDate(pts[pts.length - 1].d))}</text></svg>`;
 }
 
+/* "Find it" photos: machines/<id>.jpg + machines/credits.json. The photo is only requested when its sheet opens. */
+const safeUrl = u => /^https?:\/\//.test(u || '') ? esc(u) : '';
+const lnk = (u, t) => safeUrl(u) ? `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : esc(t);
+function creditLine(c) { return `Photo: ${lnk(c.source_url, c.author)}, ${lnk(c.license_url, c.license)}`; }
+function loadCred() { if (CRED || ui.credLoading) return; ui.credLoading = true; fetch('machines/credits.json').then(r => r.json()).then(j => { CRED = j; ui.credLoading = false; if (ui.sheet === 'find' || ui.sheet === 'credits') render(); }).catch(() => { ui.credLoading = false; }); }
+function vFind(id) {
+  const e = E(id); loadCred(); const c = CRED && CRED[id];
+  if (!e || !c) return `<h2>Find it 📷</h2><div class="mute small">${CRED ? 'No photo for this one yet.' : 'Loading the photo…'}</div>`;
+  return `<h2>Find ${esc(e.name.toLowerCase())} 📷</h2><img class="mimg" src="machines/${esc(c.file)}" width="${+c.w}" height="${+c.h}" alt="${esc(c.shows)}" decoding="async"><div class="small" style="margin-top:8px">${esc(c.shows)}</div>${e.find ? `<div class="cue">${esc(e.find)}</div>` : ''}<div class="small mute" style="margin-top:8px">${creditLine(c)}</div>`;
+}
+function vCredits() {
+  loadCred();
+  return `<h2>Photo credits 📷</h2><div class="mute small">Photos from Wikimedia Commons, used under their licences.</div>` + (CRED ? Object.keys(P.ex).filter(id => CRED[id]).map(id => `<div class="small" style="margin-top:8px"><b>${esc(E(id).name)}</b><br>${creditLine(CRED[id])}</div>`).join('') : '<div class="mute small">Loading…</div>');
+}
 /* ---------- sheets ---------- */
 function vSheet(isNew) {
   let b = '';
@@ -507,6 +522,8 @@ function vSheet(isNew) {
   else if (k === 'how' && E(ui.how)) { const e = E(ui.how), cues = (e.cue || '').split(' ').filter(Boolean).map(c => P.cues[c]).join(' '), note = (S.notes || {})[ui.how];
     b = `<span class="tag">${kindOf(e, ui.how)}</span><h2 style="margin-top:10px">${e.name}</h2><div class="mute small">${planTxt(ui.how)}${e.tempo ? ` · Tempo ${e.tempo}` : ''}</div><div style="margin-top:8px">${e.how}</div>${cues ? `<div class="cue">${cues}</div>` : ''}${e.note ? `<div class="cue">${e.note}</div>` : ''}${note ? `<div class="small" style="margin-top:8px">🔧 My setup: <b>${esc(note)}</b></div>` : ''}${video(e)}`; }
   else if (k === 'day') b = vDay(ui.day);
+  else if (k === 'credits') b = vCredits();
+  else if (k === 'find' && active() && ui.view === 'ex') b = vFind(cur().it.id);
   else if (active() && ['swap', 'setup', 'tempo', 'overview'].includes(k)) {
     const { s, list, it } = cur(), pos = list.indexOf(it), e = E(it.id);
     if (k === 'tempo') b = `<h2>Tempo ⏱</h2><div class="hl" style="margin:10px 0">${e.tempo}</div><div>Tempo is how fast you move. Count the seconds in your head. Going slowly makes a light weight work harder and is kind to your joints.</div>`;
@@ -710,6 +727,6 @@ setInterval(() => { if (dirty) push(); }, 30000);
 // Reopening the app mid-workout (reload, tab killed, phone restarted) goes straight back to the same exercise and rest timer.
 { const s = active(); if (AUTH && s && s.date === todayStr()) ui.view = s.fin ? 'finish' : 'ex';
   const re = +localStorage.getItem(RK) || 0; if (re && s) { setRest(re); restTimer = setInterval(restTick, 250); } else if (re) setRest(0); }
-render(); restTick(); cachePhoto();
+render(); restTick(); cachePhoto(); loadCred();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

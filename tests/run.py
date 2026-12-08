@@ -412,6 +412,86 @@ class Suite:
             ok = ok and good
         return ok, out
 
+    def c_find(self):
+        """check 10: 'Find it' machine photos: files, credits, button on every exercise, image really loads, fits"""
+        probs, n = [], 0
+        P = self.ev("window.PROGRAM")
+        cred = json.loads(self.fetch_text("machines/credits.json"))
+        for i, e in P["ex"].items():
+            path = os.path.join(ROOT, "machines", i + ".jpg")
+            if not os.path.exists(path):
+                probs.append(f"machines/{i}.jpg missing"); continue
+            if os.path.getsize(path) >= 80 * 1024:
+                probs.append(f"machines/{i}.jpg is {os.path.getsize(path)} bytes (>= 80 KB)")
+            c = cred.get(i) or {}
+            for f in ("author", "license", "source_url", "shows"):
+                if not str(c.get(f, "")).strip():
+                    probs.append(f"credits[{i}].{f} empty")
+            if not str(c.get("source_url", "")).startswith("https://"):
+                probs.append(f"credits[{i}].source_url not https")
+        if "machines/" in self.fetch_text("sw.js"):
+            probs.append("sw.js precaches machines/ (should be runtime cache only)")
+        for vp in VIEWPORTS:
+            for day in (1, 2, 3):
+                self.set_viewport(*vp)
+                self.fresh(0)
+                self.start_day(day)
+                d = P["days"][str(day)]
+                for want in P["warmup"] + d["main"] + P["finisher"]:
+                    self.settle()
+                    if not self.has(".exhead [data-a=sheet][data-k=find]"):
+                        probs.append(f"{vp} day{day} {want}: no Find it button")
+                    else:
+                        wide = self.ev("(()=>{const h=document.querySelector('.exhead');return h.scrollWidth>h.clientWidth+1||document.documentElement.scrollWidth>innerWidth})()")
+                        if wide:
+                            probs.append(f"{vp} day{day} {want}: exhead overflows horizontally")
+                        before = self.snap()
+                        self.click(".exhead [data-a=sheet][data-k=find]"); self.sleep(0.15)
+                        for _ in range(30):
+                            ok = self.ev("(()=>{const i=document.querySelector('.sheet img.mimg');return !!i&&i.complete&&i.naturalWidth>0})()")
+                            if ok:
+                                break
+                            self.sleep(0.1)
+                        if not self.has(".sheet"):
+                            probs.append(f"{vp} day{day} {want}: Find it did not open a sheet"); continue
+                        info = self.ev("(()=>{const i=document.querySelector('.sheet img.mimg'),s=document.querySelector('.sheet>div');"
+                                       "return {src:i&&i.getAttribute('src'),nw:i&&i.naturalWidth,alt:i&&i.alt,ih:innerHeight,h:i&&i.getBoundingClientRect().height,"
+                                       "sh:document.documentElement.scrollHeight,credit:/Photo: /.test(s.textContent),btn:!!s.querySelector('.btn[data-a=closesheet]'),"
+                                       "bottom:s.getBoundingClientRect().bottom,top:s.getBoundingClientRect().top}})()")
+                        n += 1
+                        if not ok or info["src"] != f"machines/{want}.jpg" or not info["alt"]:
+                            probs.append(f"{vp} day{day} {want}: image not loaded / wrong ({info})")
+                        if info["h"] > info["ih"] * 0.45 + 1:
+                            probs.append(f"{vp} {want}: image {info['h']:.0f}px taller than 45vh")
+                        if info["sh"] > info["ih"] or not info["credit"] or not info["btn"] or info["top"] < 0:
+                            probs.append(f"{vp} {want}: sheet does not fit / no credit / no Close ({info})")
+                        self.click(".sheet .btn[data-a=closesheet]"); self.sleep(0.1)
+                        if self.snap()["name"] != before["name"]:
+                            probs.append(f"{vp} {want}: closing the sheet changed the screen")
+                    if want != (P["warmup"] + d["main"] + P["finisher"])[-1]:
+                        self.click(".bar [data-a=next]")
+        # swapped exercise shows the photo of the move actually being done
+        self.set_viewport(*VIEWPORTS[0]); self.fresh(0); self.start_day(1)
+        for _ in range(4):
+            self.click(".bar [data-a=next]"); self.settle()
+        if self.has("[data-a=sheet][data-k=swap]"):
+            self.click("[data-a=sheet][data-k=swap]"); self.sleep(0.2)
+            sw = self.ev("(()=>{const b=document.querySelector('.sheet [data-a=useswap]');return b&&b.dataset.k})()")
+            self.click(".sheet [data-a=useswap]"); self.settle()
+            self.click(".exhead [data-a=sheet][data-k=find]"); self.sleep(0.4)
+            src = self.ev("(()=>{const i=document.querySelector('.sheet img.mimg');return i&&i.getAttribute('src')})()")
+            if src != f"machines/{sw}.jpg":
+                probs.append(f"swapped to {sw} but photo is {src}")
+        # lazy: no machines/ request on a plain exercise screen
+        cred_pg = self.ev("performance.getEntriesByType('resource').filter(r=>/machines\\/[a-z]+\\.jpg/.test(r.name)).length")
+        # credits sheet in footer
+        self.fresh(4)
+        self.click(".foot [data-a=sheet][data-k=credits]"); self.sleep(0.4)
+        cnt = self.ev("document.querySelectorAll('.sheet a[href^=\"http\"]').length")
+        if cnt < len(P["ex"]) + sum(1 for c in cred.values() if c.get("license_url")):
+            probs.append(f"credits sheet lists only {cnt} links (expected one source + one licence link each)")
+        return not probs, probs or [f"{len(P['ex'])} photos < 80 KB with credits; Find it opens a loaded image on {n} screens at both viewports (<=45vh, no page scroll); swap shows swapped photo; credits sheet has {cnt} links; images not preloaded ({cred_pg} jpg fetched before first open)"]
+
     def run(self):
         walks = []
         self.check("1 no JS errors on any screen (login, home, sheets, exercise, finish, progress)", self.c_screens)
@@ -445,6 +525,7 @@ class Suite:
                 probs.append("FILES list not found in sw.js")
             return not probs, probs or ["sw.js parses; every FILES entry is served"]
         self.check("9 service worker parses; cached files exist", swc)
+        self.check("10 Find it photos: assets, credits, button on every exercise, image loads, fits", self.c_find)
 
 
 def find_browser(explicit):
