@@ -37,7 +37,15 @@ function load() {
   const raw = localStorage.getItem(KEY);
   try { const s = cleanSnap(JSON.parse(raw)); if (s) return s; } catch (e) {}
   // Never silently overwrite data we could not read: park it under a side key first so it can be recovered.
-  if (raw) try { localStorage.setItem(KEY + '.unreadable-' + Date.now(), raw); } catch (e) {}
+  if (raw) try {
+    const pre = KEY + '.unreadable-', ks = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(pre)) ks.push(k); }
+    ks.sort((a, b) => (+a.slice(pre.length) || 0) - (+b.slice(pre.length) || 0));
+    if (!ks.some(k => localStorage.getItem(k) === raw)) {
+      localStorage.setItem(pre + Date.now(), raw); ks.push(pre + Date.now());
+      while (ks.length > 3) localStorage.removeItem(ks.shift());
+    }
+  } catch (e) {}
   return { start: null, sessions: [], swims: [], seen: false };
 }
 function save() { S.t = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save. Is storage full?'); } if (AUTH) { dirty = true; clearTimeout(pushT); pushT = setTimeout(push, 1500); } }
@@ -79,7 +87,11 @@ async function pull() {
     let r = rows && rows[0] && rows[0].data;
     if (r && !(Array.isArray(r.sessions) && Array.isArray(r.swims))) r = null; // never trust a malformed snapshot
     r = cleanSnap(r); // and rebuild the rest from known-good pieces
-    if (r && (r.t || 0) > (S.t || 0)) { S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
+    if (r && (r.t || 0) > (S.t || 0)) {
+      // keep local-only fields an older client's snapshot doesn't carry
+      if (S.notes) { const m = Object.assign({}, S.notes); for (const id of Object.keys(r.notes || {})) if (r.notes[id]) m[id] = r.notes[id]; if (Object.keys(m).length) r.notes = m; }
+      if (S.body && S.body.length && !(r.body && r.body.length)) r.body = S.body;
+      S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
     else if (!r || (S.t || 0) > (r.t || 0)) { dirty = true; push(); }
   } catch (e) {}
 }
@@ -540,10 +552,13 @@ function vRest() {
 /* The rest timer is an absolute end time, saved on the phone. Locking the screen, switching apps or even the
    browser killing the tab can't stretch it: on return it shows the real time left, or tells her she's ready. */
 const RK = 'gymbuddy.rest';
-function setRest(end) { ui.restEnd = end; try { end ? localStorage.setItem(RK, String(end)) : localStorage.removeItem(RK); } catch (e) {} if (!end) clearInterval(restTimer); }
+const REST_MAX = 300e3; // a stored end more than 5 min ahead means the clock moved: clamp it
+const clampRest = end => end - Date.now() > REST_MAX ? Date.now() + REST_MAX : end;
+function setRest(end) { if (end) end = clampRest(end); ui.restEnd = end; try { end ? localStorage.setItem(RK, String(end)) : localStorage.removeItem(RK); } catch (e) {} if (!end) clearInterval(restTimer); }
 function startRest(sec) { setRest(Date.now() + sec * 1000); clearInterval(restTimer); restTimer = setInterval(restTick, 250); }
 function restTick() {
   if (!ui.restEnd) { clearInterval(restTimer); return; }
+  if (ui.restEnd - Date.now() > REST_MAX) setRest(ui.restEnd);
   const left = Math.ceil((ui.restEnd - Date.now()) / 1000), el = document.getElementById('rt');
   if (left <= 0) {
     const late = Date.now() - ui.restEnd; setRest(0);
@@ -693,7 +708,7 @@ addEventListener('online', () => { push(); pull(); });
 setInterval(() => { if (dirty) push(); }, 30000);
 // Reopening the app mid-workout (reload, tab killed, phone restarted) goes straight back to the same exercise and rest timer.
 { const s = active(); if (AUTH && s && s.date === todayStr()) ui.view = s.fin ? 'finish' : 'ex';
-  const re = +localStorage.getItem(RK) || 0; if (re && s) { ui.restEnd = re; restTimer = setInterval(restTick, 250); } else if (re) setRest(0); }
+  const re = +localStorage.getItem(RK) || 0; if (re && s) { setRest(re); restTimer = setInterval(restTick, 250); } else if (re) setRest(0); }
 render(); restTick(); cachePhoto();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
