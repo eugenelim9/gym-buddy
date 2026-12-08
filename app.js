@@ -157,7 +157,7 @@ async function cachePhoto() {
 async function loadReqs() { try { ui.reqs = await sb('/rest/v1/requests?select=id,body,status,created_at&order=created_at.desc&limit=6', { token: await tok() }); render(); } catch (e) {} }
 async function sendReq() {
   const body = (ui.draft || '').trim();
-  if (body.length < 3) { toast(t('tellMore')); return; }
+  if (body.length < (/[\u3400-\u9fff]/.test(body) ? 2 : 3)) { toast(t('tellMore')); return; }
   ui.sending = true; render();
   try { await sb('/rest/v1/requests', { method: 'POST', token: await tok(), prefer: 'return=minimal', body: { body } }); ui.draft = ''; ui.sending = false; toast(t('sent'), 'ready'); loadReqs(); }
   catch (e) { ui.sending = false; render(); toast(navigator.onLine ? t('sendFail') : t('noSignal')); }
@@ -206,7 +206,7 @@ const planTxt = id => { const e = E(id), n = setsFor(id); return e.kind === 'tim
 const KIND = { machine: 'kMachine', body: 'kBody', dumbbell: 'kDumbbell', timed: 'kTimed' };
 const kindOf = (e, id) => id === 'bike' ? t('kBike') : KIND[e.kind] ? t(KIND[e.kind]) : '';
 const video = e => e.video
-  ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(e.video)}?rel=0&playsinline=1" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="${esc(t('videoTitle', e.name))}"></iframe></div>`
+  ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(e.video)}?rel=0&playsinline=1${LANG() === 'zh' ? '&hl=zh-CN' : ''}" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="${esc(t('videoTitle', e.name))}"></iframe></div>`
   : `<div class="card small">${t('noVideo')} <a class="link" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(t('ytQuery', e.name))}">${t('ytSearch')}</a></div>`;
 /* safe swaps for one slot: from program.js `alts` (old `fallback` still works); never one already in today's list, so logs never collide */
 function altsFor(s, it) {

@@ -1118,7 +1118,7 @@ class Suite:
         for d in P["days"]:
             if not cjk.search((z.get("days") or {}).get(d, "")):
                 probs.append(f"day {d}: no zh name")
-        banned = [("俯卧撑", r"俯卧撑"), ("引体向上", r"引体向上"), ("硬拉", r"硬拉"), ("杠铃深蹲", r"杠铃.{0,2}深蹲|深蹲.{0,2}杠铃"), ("弯举 (arm curl; 腿弯举 is in the plan)", r"(?<!腿)弯举"),
+        banned = [("俯卧撑", r"俯卧撑"), ("引体向上", r"引体向上"), ("硬拉", r"硬拉"), ("杠铃深蹲", r"杠铃.{0,2}深蹲|深蹲.{0,2}杠铃"), ("弯举 (arm curl; 腿弯举 and 腕弯举 are in the plan)", r"(?<![腿腕])弯举"),
                   ("臂屈伸/双杠", r"臂屈伸|双杠"), ("卷腹机", r"卷腹机|腹肌机")]
         for i, ze in zex.items():
             for label, rx in banned:
@@ -1140,6 +1140,16 @@ class Suite:
             probs.append(f"sw.js cache name not bumped past gb-v28: {m and m.group(0)}")
         if re.search(r"<script(?![^>]*\bsrc=)", html):
             probs.append("inline <script> in index.html (CSP)")
+        if not m or int(m.group(1)) < 30:
+            probs.append(f"sw.js cache not bumped to gb-v30: {m and m.group(0)}")
+        app = self.fetch_text("app.js")
+        if not re.search(r"body\.length < \(/\[[^\]]*\\u3400-\\u9fff[^\]]*\]/\.test\(body\) \? 2 : 3\)", app):
+            probs.append("request form length check is not CJK-aware (2 chars for CJK, 3 for latin)")
+        if "hl=zh-CN" not in app:
+            probs.append("YouTube embed has no hl=zh-CN for zh")
+        for old in ("经常拿不稳东西", "器械负重", "手腕静力支撑", "腕屈曲", "腕伸展", "拇指向上举"):
+            if old in self.fetch_text("i18n.js") + self.fetch_text("program.js"):
+                probs.append(f"superseded zh wording still present: {old}")
         return not probs, probs[:12] or [f"{len(en)} i18n keys identical in en/zh (types match), all t('..') keys used by app.js exist; zh name/how for all {len(ex)} exercises, alts/find/note/tempo/cues/days/photo captions translated; no banned zh moves; sw.js lists i18n.js ({m.group(0)})"]
 
     def zh_screens(self):
