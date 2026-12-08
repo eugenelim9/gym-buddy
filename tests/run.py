@@ -29,7 +29,7 @@ JS_SEED = r"""((o)=>{
     ids.forEach(id=>{const e=P.ex[id],sets=[];for(let i=0;i<(e.sets12||1);i++)sets.push({w:e.start?e.start+k*e.step:0,r:e.kind==='timed'?(e.secs||0):e.lo+(k%2),ok:true});log[id]={sets}});
     sessions.push({id:1700000000000+k,date:iso((o.n-k)*2),day,done:true,pos:ids.length-1,log,swaps:{},pain:['none','mild','none','none'][k%4]});
   }
-  const S={start:iso(o.n?o.n*2+7:0),sessions,swims:[],seen:true,t:Date.now()};
+  const S={start:iso(o.n?o.n*2+7:0),sessions,swims:[],seen:true,lang:o.lang||'en',t:Date.now()};
   localStorage.clear();
   localStorage.setItem('gymbuddy.photo','data:image/gif;base64,R0lGODlhAQABAAAAACw=');
   if(!o.nostate)localStorage.setItem('gymbuddy.v1',JSON.stringify(S));
@@ -61,7 +61,7 @@ JS_ANIMS = r"""[...document.getAnimations()].filter(a=>{if(a.playState!=='runnin
 JS_SNAP = r"""(()=>{
   const q=s=>document.querySelector(s), t=s=>{const e=q(s);return e?e.textContent.trim():null};
   const bar=q('.bar'), rows=[...document.querySelectorAll('.setrow')].map(r=>Math.round(r.getBoundingClientRect().y*100)/100);
-  const skip=[...document.querySelectorAll('button')].find(b=>b.dataset.a==='skip'&&/skip/i.test(b.textContent));
+  const skip=[...document.querySelectorAll('button')].find(b=>b.dataset.a==='skip'&&/skip|跳过/i.test(b.textContent));
   return {name:t('h1.exname'),sh:document.documentElement.scrollHeight,ih:innerHeight,
     safety:t('.safety'),skip:!!skip,rows,barY:bar?Math.round(bar.getBoundingClientRect().y*100)/100:null,
     steps:document.querySelectorAll('.setrow .step button').length,fin:!!q('.fin'),login:!!q('.login'),
@@ -72,6 +72,7 @@ class Suite:
     def __init__(self, base, chrome, verbose):
         self.base, self.chrome, self.verbose = base, chrome, verbose
         self.errors = []
+        self.lang = None  # None = English (the seeds always set lang explicitly, so the run never depends on the machine locale); 'zh' = 简体中文
         self.results = []
         self.page = None
         self.vp = None
@@ -136,7 +137,7 @@ class Suite:
 
     def fresh(self, n=0, auth=True, nostate=False, path=""):
         self.page.goto(self.base + path)
-        self.ev(f"{JS_SEED}({json.dumps({'n': n, 'auth': FAKE_AUTH if auth else None, 'nostate': nostate})})")
+        self.ev(f"{JS_SEED}({json.dumps({'n': n, 'auth': FAKE_AUTH if auth else None, 'nostate': nostate, 'lang': self.lang or 'en'})})")
         self.page.reload()
         self.sleep(0.3)
         self.settle()
@@ -201,7 +202,8 @@ class Suite:
         self.start_day(day)
         P = self.ev("window.PROGRAM")
         d = P["days"][str(day)]
-        expect = [P["ex"][i]["name"] for i in P["warmup"] + d["main"] + P["finisher"]]
+        nm = (lambda i: P["zh"]["ex"][i]["name"]) if self.lang == "zh" else (lambda i: P["ex"][i]["name"])
+        expect = [nm(i) for i in P["warmup"] + d["main"] + P["finisher"]]
         screens = []
         for i, want in enumerate(expect):
             self.settle()
@@ -337,21 +339,24 @@ class Suite:
         return (not probs, probs[:12] + ([f"... {len(probs)-12} more"] if len(probs) > 12 else []) or
                 [f"{n} screens (3 days x 2 viewports), {taps} +/- taps: all fit, rows/bar stable, no animations"])
 
-    def c_safety(self, walks):
+    def c_safety(self, walks, lang="en"):
+        zh = lang == "zh"
         probs = []
         for w in walks:
             for s in w["screens"]:
                 tag = f"Day {w['day']} {w['vp'][0]}x{w['vp'][1]} #{s['i']+1} {s['want']}"
-                if not s["safety"] or "tingle" not in s["safety"].lower() or "stop" not in s["safety"].lower():
+                sf = (s["safety"] or "")
+                if not sf or not (("麻" in sf and "停" in sf) if zh else ("tingle" in sf.lower() and "stop" in sf.lower())):
                     probs.append(f"{tag}: tingling stop banner missing (got {s['safety']!r})")
                 if not s["skip"]:
                     probs.append(f"{tag}: Skip button missing")
         self.fresh(0)
-        if not self.has("button", "When to see a doctor"):
-            probs.append("home: 'When to see a doctor' link missing")
+        dr = "什么时候该看医生" if zh else "When to see a doctor"
+        if not self.has("button", dr):
+            probs.append(f"home: '{dr}' link missing")
         else:
-            self.click("button", "When to see a doctor"); self.sleep(0.2)
-            if not self.has(".sheet h2", "When to see a doctor"):
+            self.click("button", dr); self.sleep(0.2)
+            if not self.has(".sheet h2", dr):
                 probs.append("doctor link does not open the doctor sheet")
         return (not probs, probs[:12] or ["tingle banner + Skip on every exercise screen; doctor link on home opens sheet"])
 
@@ -533,7 +538,7 @@ class Suite:
             parts.append("localStorage.setItem('gymbuddy.auth'," + json.dumps(json.dumps(FAKE_AUTH)) + ")")
         if S is not None:
             S = dict(S)
-            S.setdefault("sessions", []); S.setdefault("swims", []); S.setdefault("seen", True)
+            S.setdefault("sessions", []); S.setdefault("swims", []); S.setdefault("seen", True); S.setdefault("lang", self.lang or "en")
             S["t"] = int(time.time() * 1000)
             parts.append("localStorage.setItem('gymbuddy.v1'," + json.dumps(json.dumps(S)) + ")")
         self.ev("(()=>{" + ";".join(parts) + "})()")
@@ -1029,6 +1034,312 @@ class Suite:
             self.unfreeze()
         return not probs, probs[:10] or out + ["hostile details capped (600 min) and escaped; info for non-swim dates dropped"]
 
+    # ---------- 简体中文 (i18n) ----------
+    ZH_ALLOWED = {"YouTube", "Eugene"}  # the only Latin words allowed on a zh screen (a video site and the owner's name). kg / cm / EN are 2 letters and never match the 3+ letter scan.
+    JS_TEXT = r"""(()=>{const out=[],add=(w,s)=>{if(s&&String(s).trim())out.push([w,String(s)])};
+      add('text',document.body.innerText);add('title',document.title);
+      document.querySelectorAll('svg text').forEach(e=>add('svg',e.textContent));
+      document.querySelectorAll('[placeholder]').forEach(e=>add('placeholder',e.getAttribute('placeholder')));
+      document.querySelectorAll('[aria-label]').forEach(e=>add('aria-label',e.getAttribute('aria-label')));
+      document.querySelectorAll('img[alt]').forEach(e=>add('alt',e.getAttribute('alt')));
+      document.querySelectorAll('iframe[title]').forEach(e=>add('iframe-title',e.title));
+      const t=document.getElementById('toast');if(t&&t.classList.contains('show'))add('toast',t.textContent);
+      return out})()"""
+
+    def leaks(self, tag):
+        """English words (3+ letters) visible/announced on the current zh screen"""
+        out = []
+        for where, txt in self.ev(self.JS_TEXT):
+            for m in re.finditer(r"[A-Za-z]{3,}", txt):
+                if m.group(0) not in self.ZH_ALLOWED:
+                    out.append(f"{tag} [{where}]: {m.group(0)!r} in ...{txt[max(0, m.start()-18):m.end()+18]!r}".replace("\n", " "))
+        return out
+
+    def zh(self, fn):
+        self.lang = "zh"
+        try:
+            return fn()
+        finally:
+            self.lang = None
+
+    def c_i18n_tables(self):
+        """every i18n key in both languages, every key used by app.js exists, zh content for all exercises"""
+        P = self.prog(); probs = []
+        I = self.ev("window.I18N")
+        en, zh = I["en"], I["zh"]
+        if set(en) != set(zh):
+            probs.append(f"keys differ: only en {sorted(set(en)-set(zh))[:6]}, only zh {sorted(set(zh)-set(en))[:6]}")
+        kinds = self.ev("(()=>{const o={};for(const k of Object.keys(I18N.en))o[k]=[typeof I18N.en[k],typeof I18N.zh[k],Array.isArray(I18N.en[k]),Array.isArray(I18N.zh[k]),String(I18N.zh[k]).length?1:0];return o})()")
+        for k, v in kinds.items():
+            if v[0] != v[1] or v[2] != v[3] or not v[4]:
+                probs.append(f"key {k!r}: en/zh differ in type or zh empty {v}")
+        # zh text of plain strings has some Chinese in it (not an English copy left behind)
+        same = [k for k in en if isinstance(en[k], str) and en[k] == zh.get(k) and re.search(r"[A-Za-z]{3,}", en[k])]
+        if same:
+            probs.append(f"zh equals English for: {same[:8]}")
+        src = self.fetch_text("app.js")
+        used = set(re.findall(r"\bt\('([A-Za-z0-9_.\-]+)'", src)) | set(re.findall(r"\bU\('([a-z]+)'\)", src) and ['u.' + x for x in re.findall(r"\bU\('([a-z]+)'\)", src)])
+        for k in sorted(x for x in used if not x.endswith(".")):
+            if k not in en or k not in zh:
+                probs.append(f"app.js uses t('{k}') but the key is missing")
+        need = ["blk.Warm-up", "blk.Main", "blk.Finisher", "blk.Extra", "fe.easy", "fe.good", "fe.tough", "fw.easy", "fw.good", "fw.tough", "st.new", "st.working", "st.done", "st.flagged",
+                "u.kg", "u.reps", "u.holds", "u.cm", "u.min", "u.m", "u.s", "kMachine", "kBody", "kDumbbell", "kTimed", "kBike"]
+        probs += [f"dynamic key {k} missing" for k in need if k not in en or k not in zh]
+        # program.js zh overlay
+        ex, z = P["ex"], (P.get("zh") or {})
+        zex = z.get("ex") or {}
+        if len(ex) != 23:
+            probs.append(f"expected 23 exercises, found {len(ex)}")
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        for i, e in ex.items():
+            ze = zex.get(i)
+            if not ze:
+                probs.append(f"{i}: no zh entry"); continue
+            if not cjk.search(ze.get("name", "")) or ze["name"] == e["name"]:
+                probs.append(f"{i}: zh name missing/untranslated {ze.get('name')!r}")
+            if not cjk.search(ze.get("how", "")):
+                probs.append(f"{i}: zh how-to missing")
+            for f in ("find", "note", "tempo"):
+                if bool(e.get(f)) != bool(ze.get(f)):
+                    probs.append(f"{i}: '{f}' present in one language only")
+            if sorted((e.get("alts") or {})) != sorted(ze.get("alts") or {}):
+                probs.append(f"{i}: zh alts ids differ from English {sorted(e.get('alts') or {})} vs {sorted(ze.get('alts') or {})}")
+            for a, why in (ze.get("alts") or {}).items():
+                if not cjk.search(why):
+                    probs.append(f"{i}: zh alt {a} not translated")
+            for f, v in ze.items():
+                vs = list(v.values()) if isinstance(v, dict) else [v]
+                for x in vs:
+                    for m in re.finditer(r"[A-Za-z]{3,}", str(x)):
+                        probs.append(f"{i}.{f}: Latin word {m.group(0)!r} in zh text")
+        for c in P["cues"]:
+            if not cjk.search((z.get("cues") or {}).get(c, "")):
+                probs.append(f"cue {c}: no zh text")
+        for d in P["days"]:
+            if not cjk.search((z.get("days") or {}).get(d, "")):
+                probs.append(f"day {d}: no zh name")
+        banned = [("俯卧撑", r"俯卧撑"), ("引体向上", r"引体向上"), ("硬拉", r"硬拉"), ("杠铃深蹲", r"杠铃.{0,2}深蹲|深蹲.{0,2}杠铃"), ("弯举 (arm curl; 腿弯举 is in the plan)", r"(?<!腿)弯举"),
+                  ("臂屈伸/双杠", r"臂屈伸|双杠"), ("卷腹机", r"卷腹机|腹肌机")]
+        for i, ze in zex.items():
+            for label, rx in banned:
+                if re.search(rx, ze.get("name", "")):
+                    probs.append(f"banned exercise '{label}' in zh name of {i}: {ze['name']}")
+        cred = json.loads(self.fetch_text("machines/credits.json"))
+        for i, c in cred.items():
+            if not cjk.search(c.get("shows_zh", "")):
+                probs.append(f"credits.json {i}: shows_zh missing")
+        if re.search(r"\b(lbs?|pounds?|磅)\b|磅", self.fetch_text("i18n.js")):
+            probs.append("non-kg unit in i18n.js")
+        html = self.fetch_text("index.html"); swj = self.fetch_text("sw.js")
+        if html.find("i18n.js") < 0 or html.find("i18n.js") > html.find("app.js"):
+            probs.append("index.html must load i18n.js before app.js")
+        if "'i18n.js'" not in swj:
+            probs.append("sw.js FILES does not list i18n.js")
+        m = re.search(r"gb-v(\d+)", swj)
+        if not m or int(m.group(1)) <= 28:
+            probs.append(f"sw.js cache name not bumped past gb-v28: {m and m.group(0)}")
+        if re.search(r"<script(?![^>]*\bsrc=)", html):
+            probs.append("inline <script> in index.html (CSP)")
+        return not probs, probs[:12] or [f"{len(en)} i18n keys identical in en/zh (types match), all t('..') keys used by app.js exist; zh name/how for all {len(ex)} exercises, alts/find/note/tempo/cues/days/photo captions translated; no banned zh moves; sw.js lists i18n.js ({m.group(0)})"]
+
+    def zh_screens(self):
+        """check: visit every screen and sheet in 简体中文 and collect leaked English words"""
+        P = self.prog(); probs, n = [], 0
+        D = lambda d: f"2026-12-{d:02d}"
+        notes = {}
+        base = {"start": "2026-10-19", "plan": [1, 3, 5], "lang": "zh"}
+        vp = VIEWPORTS[1]
+
+        def scan(tag):
+            nonlocal n
+            n += 1
+            if self.verbose:
+                print("   scan", tag); sys.stdout.flush()
+            probs.extend(self.leaks(tag))
+
+        def sheet(k, tag=None):
+            self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.3); scan(tag or "sheet " + k); self.close_sheet()
+
+        self.set_viewport(*vp); self.unfreeze()
+        # control: the scanner must really see English (an English home screen has plenty of it)
+        self.boot(vp, dict(base, lang="en", sessions=[]))
+        if len(self.leaks("control")) < 5:
+            probs.append("scanner self-test failed: an English screen shows <5 English words")
+        # login (role from the invite decides the language; no state yet) + its error messages
+        self.page.goto(self.base)
+        self.ev("(()=>{localStorage.clear();localStorage.setItem('gymbuddy.role','athlete')})()"); self.page.reload(); self.sleep(0.4); self.settle()
+        if not self.snap()["login"]:
+            probs.append("login screen not shown")
+        scan("login")
+        self.click("[data-a=enter]"); self.sleep(0.3); scan("login empty code error")
+        self.ev("(()=>{const i=document.getElementById('code');i.value='abc';i.dispatchEvent(new Event('input',{bubbles:true}))})()")
+        self.click("[data-a=enter]"); self.sleep(0.8); scan("login network error")
+        # home in several states
+        hs = [self.mk(P, D(7), 1, tick={}, pain="bad"), self.mk(P, D(9), 3, tick={}, pain="bad")]
+        self.freeze(2026, 12, 11)
+        sw = {"swims": [D(8), D(10)], "swimInfo": {D(8): {"min": 30, "m": 800, "feel": "good", "note": "很舒服"}}}
+        try:
+            self.boot(vp, dict(base, sessions=hs, **sw)); scan("home (planned day, soreness banner, week strip)")
+            for k in ("doctor", "notes", "backup", "request", "pick", "plan"):
+                sheet(k)
+            self.click(".prow"); self.sleep(0.3); scan("sheet how-to"); self.close_sheet()
+            self.click("[data-a=swim]"); self.sleep(0.3); scan("sheet swim (edit)"); self.close_sheet()
+            self.click(".strip .dot.gym"); self.sleep(0.3); scan("sheet day (history)"); self.close_sheet()
+            self.click("[data-a=swimday]"); self.sleep(0.3); scan("sheet swim from strip"); self.close_sheet()
+            self.boot(vp, dict(base, sessions=hs + [self.mk(P, D(11), 2, done=False, tick={}, pos=3)])); scan("home in progress")
+            self.boot(vp, dict(base, sessions=hs + [self.mk(P, D(11), 2, tick={})])); scan("home done today")
+            self.freeze(2026, 12, 12)
+            self.boot(vp, dict(base, sessions=hs)); scan("home rest day")
+            self.freeze(2026, 12, 10)  # Thursday, a swim day (2,4,6) that is not planned
+            self.boot(vp, dict(base, sessions=hs)); scan("home swim day")
+            self.freeze(2026, 12, 11)
+            # first time ever: Before-you-start sheet, first-time hints
+            self.boot(vp, dict(base, sessions=[], seen=False, start=None))
+            self.start_day(1); scan("exercise (first time) + intro sheet"); self.close_sheet()
+            # every exercise screen of all 3 days (history seeded so 'Last time' shows) + the sheets that carry exercise text
+            for day in (1, 2, 3):
+                self.boot(vp, dict(base, sessions=hs + [self.mk(P, D(4), day, add=0)]))
+                self.start_day(day)
+                ids = P["warmup"] + P["days"][str(day)]["main"] + P["finisher"]
+                for idx, eid in enumerate(ids):
+                    self.settle(); scan(f"day{day} exercise {idx+1} {eid}")
+                    for k in ("find", "setup", "tempo", "swap") if day == 1 or idx in range(3, 3 + len(P["days"][str(day)]["main"])) else ("find",):
+                        if self.has(f"[data-a=sheet][data-k={k}]"):
+                            self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.45 if k == "find" else 0.25)
+                            if k == "swap" and self.has("[data-a=altprev]"):
+                                self.click("[data-a=altprev]"); self.sleep(0.2)
+                            scan(f"day{day} {eid} sheet {k}"); self.close_sheet()
+                    if idx < len(ids) - 1:
+                        self.click(".bar [data-a=next]")
+                    if day == 1 and idx == 2:
+                        self.click("[data-a=video]"); self.sleep(0.3); scan("video open"); self.click("[data-a=video]")
+                self.click(".bar [data-a=next]"); self.sleep(0.3)
+                if self.has(".sheet [data-a=finishanyway]"):
+                    scan(f"day{day} finish-check sheet")
+            # overview, skip, toasts
+            self.boot(vp, dict(base, sessions=hs)); self.start_day(2)
+            self.click('[data-a=sheet][data-k=overview]'); self.sleep(0.25); scan("sheet overview"); self.close_sheet()
+            self.click(".bar [data-a=skip]"); self.sleep(0.15); scan("skipped card + skip toast")
+            self.click('[data-a=sheet][data-k=overview]'); self.sleep(0.25); scan("overview with skipped"); self.close_sheet()
+            self.click(".bar [data-a=next]"); self.settle(); self.click(".setrow [data-a=check][data-i='0']"); self.sleep(0.2); scan("rest timer pill + ticked set")
+            for _ in range(3):
+                self.click(".bar [data-a=next]")
+            self.settle()
+            if self.has("[data-a=sheet][data-k=swap]"):
+                self.click("[data-a=sheet][data-k=swap]"); self.sleep(0.25)
+                if self.has("[data-a=useswap]"):
+                    self.click("[data-a=useswap]"); self.sleep(0.2); scan("swapped screen + toast")
+                    if self.has("[data-a=unswap]"):
+                        self.click("[data-a=unswap]"); self.sleep(0.2); scan("unswap toast")
+            if self.has("[data-a=sheet][data-k=swap]"):
+                self.click("[data-a=sheet][data-k=swap]"); self.sleep(0.25)
+                if self.has("[data-a=later]"):
+                    self.click("[data-a=later]"); self.sleep(0.2); scan("do-later toast")
+            if self.has("[data-a=sheet][data-k=setup]"):
+                self.click("[data-a=sheet][data-k=setup]"); self.sleep(0.25)
+                self.ev("(()=>{const i=document.getElementById('setupin');i.value='座椅 4';i.dispatchEvent(new Event('input',{bubbles:true}))})()")
+                self.click("[data-a=savesetup]"); self.sleep(0.2); scan("setup saved toast + pill")
+            # finish screen (bests + skipped + not done) and its pain question
+            prev = self.mk(P, "2026-11-30", 2, add=-5)
+            cur = self.mk(P, D(11), 2, done=False, add=0, skipped=(P["days"]["2"]["main"][1],), tick={P["days"]["2"]["main"][2]: -1}, fin=True)
+            self.boot(vp, dict(base, sessions=[prev, cur])); scan("finish screen")
+            for k in ("none", "mild", "bad"):
+                if not self.has(f"[data-a=pain][data-k={k}]"):
+                    probs.append(f"finish screen: pain option {k} missing")
+            self.click("[data-a=back]"); self.settle(); scan("back from finish")
+            # progress with data: chart open, tooltip, history day, body check-in, swims
+            body = [{"d": D(1), "kg": 55.5, "waist": 70}, {"d": D(5), "kg": 55.1, "waist": 69.5}, {"d": D(9), "kg": 54.8}]
+            seeded = [self.mk(P, D(d), 1 + (d % 3), add=a, pain=pn) for d, a, pn in ((1, 0, "none"), (3, 2.5, "mild"), (5, 5, "bad"), (7, 7.5, "bad"), (9, 10, None))]
+            self.boot(vp, dict(base, sessions=seeded, body=body, **sw))
+            self.click(".nav [data-a=go][data-k=progress]"); self.settle(); scan("progress")
+            self.click("[data-a=chart]"); self.sleep(0.4); self.click("g[data-a=pt]"); self.sleep(0.2); scan("progress chart + tooltip")
+            self.click("[data-a=bm][data-k=waist]"); self.sleep(0.2); self.click("g[data-a=bpt]"); self.sleep(0.2); scan("body chart waist + tooltip")
+            self.boot(vp, dict(base, sessions=[self.mk(P, D(9), 1)]))
+            self.click(".nav [data-a=go][data-k=progress]"); self.settle(); scan("progress with 1 workout")
+            self.boot(vp, dict(base, sessions=[]))
+            self.click(".nav [data-a=go][data-k=progress]"); self.settle(); scan("progress empty")
+            self.click("[data-a=bodysave]"); self.sleep(0.15); scan("body save without weight (toast)")
+            # plan sheet: 4th day toast
+            self.click(".foot [data-a=go], .nav [data-a=go][data-k=home]"); self.settle()
+            self.click("[data-a=sheet][data-k=plan]"); self.sleep(0.25)
+            self.ev("document.querySelectorAll('.chd-b:not(.on)')[0].click()"); self.sleep(0.15); scan("plan sheet: 4th day toast")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:12] or [f"{n} zh screens/sheets/toasts scanned (login+errors, home x6 states, every exercise of 3 days with find/setup/tempo/swap sheets, finish, progress, charts, body, history, swim): no English words (allowed: {sorted(self.ZH_ALLOWED)})"]
+
+    def c_lang(self):
+        """language: default by role, toggle in footer, persists across reload, comes back from a snapshot, bad values ignored"""
+        P = self.prog(); probs, out = [], []
+        self.set_viewport(*VIEWPORTS[1])
+
+        def boot_raw(S=None, role=None, auth=True):
+            self.page.goto(self.base)
+            parts = ["localStorage.clear()", "localStorage.setItem('gymbuddy.photo','data:image/gif;base64,R0lGODlhAQABAAAAACw=')"]
+            if auth:
+                parts.append("localStorage.setItem('gymbuddy.auth'," + json.dumps(json.dumps(FAKE_AUTH)) + ")")
+            if role:
+                parts.append(f"localStorage.setItem('gymbuddy.role','{role}')")
+            if S is not None:
+                parts.append("localStorage.setItem('gymbuddy.v1'," + json.dumps(json.dumps(S)) + ")")
+            self.ev("(()=>{" + ";".join(parts) + "})()")
+            self.page.reload(); self.sleep(0.3); self.settle()
+            return self.ev("document.documentElement.lang")
+        snap = {"sessions": [], "swims": [], "seen": True, "start": None, "plan": [1, 3, 5], "t": int(time.time() * 1000)}
+        got = {k: boot_raw(dict(snap), role=r) for k, r in (("athlete", "athlete"), ("tester", "tester"), ("admin", "admin"))}
+        if got != {"athlete": "zh-CN", "tester": "en", "admin": "en"}:
+            probs.append(f"default by role wrong (athlete->zh, tester/admin->en): {got}")
+        out.append(f"default by role: {got}")
+        # role unknown: follows the phone's language (an install made before roles were stored)
+        ua = self.ev("navigator.userAgent")
+        try:
+            self.page.call("Emulation.setUserAgentOverride", userAgent=ua, acceptLanguage="zh-CN")
+            zl = boot_raw(dict(snap)); nl = self.ev("navigator.language")
+            self.page.call("Emulation.setUserAgentOverride", userAgent=ua, acceptLanguage="en-US")
+            el = boot_raw(dict(snap))
+            if nl.startswith("zh") and zl != "zh-CN":
+                probs.append(f"unknown role with a zh phone should be zh, got {zl}")
+            if el != "en":
+                probs.append(f"unknown role with an English phone should be en, got {el}")
+            out.append(f"unknown role: zh phone ({nl}) -> {zl}, en phone -> {el}")
+        finally:
+            self.page.call("Emulation.setUserAgentOverride", userAgent=ua, acceptLanguage="en-US")
+        # saved choice beats role; garbage is ignored
+        a = boot_raw(dict(snap, lang="en"), role="athlete"); b = boot_raw(dict(snap, lang="zh"), role="tester"); c = boot_raw(dict(snap, lang="fr<script>"), role="athlete")
+        if (a, b, c) != ("en", "zh-CN", "zh-CN"):
+            probs.append(f"saved lang vs role: {(a, b, c)} expected ('en','zh-CN','zh-CN')")
+        out.append(f"snapshot lang beats role (en for athlete -> {a}, zh for tester -> {b}); invalid value ignored -> {c}")
+        # toggle from the footer, persists across reload and lands in the snapshot that is synced
+        boot_raw(dict(snap, lang="en"), role="tester")
+        if not self.has(".foot [data-a=lang]"):
+            probs.append("home footer has no language toggle")
+        self.click(".foot [data-a=lang]"); self.sleep(0.3); self.settle()
+        h1 = self.ev("document.querySelector('.hero h1').textContent"); st = self.state()
+        if st.get("lang") != "zh" or self.ev("document.documentElement.lang") != "zh-CN" or not re.search(r"周.*第\d+周", h1):
+            probs.append(f"toggle EN->zh failed: state lang {st.get('lang')!r}, hero {h1!r}")
+        if self.ev("document.fonts&&getComputedStyle(document.body).fontFamily").find("PingFang") < 0:
+            probs.append("zh font stack missing PingFang SC")
+        self.page.reload(); self.sleep(0.3); self.settle()
+        if self.ev("document.documentElement.lang") != "zh-CN" or self.state().get("lang") != "zh":
+            probs.append("zh not kept after reload")
+        self.click('.nav [data-a=go][data-k=progress]'); self.settle()
+        if not self.has(".foot [data-a=lang]") or not self.has("h1", "进步"):
+            probs.append("progress page: zh title or toggle missing")
+        self.ev("document.querySelector('.foot [data-a=lang]').scrollIntoView({block:'center'})")  # on Progress the fixed nav bar covers the footer until she scrolls
+        self.click(".foot [data-a=lang]"); self.sleep(0.3); self.settle()
+        if self.state().get("lang") != "en" or not self.has("h1", "Progress"):
+            probs.append(f"toggle zh->EN failed: lang={self.state().get('lang')!r} h1={self.ev('document.querySelector(\"h1\").textContent')!r}")
+        self.page.reload(); self.sleep(0.3); self.settle()
+        if self.ev("document.documentElement.lang") != "en":
+            probs.append("EN not kept after reload")
+        out.append(f"footer toggle EN->zh->EN, kept after reload, state.lang saved ({h1!r})")
+        # the toggle changes only the language: workout data untouched
+        s0 = dict(snap, sessions=[self.mk(P, "2026-12-01", 1)], lang="en")
+        boot_raw(s0, role="tester"); self.click(".foot [data-a=lang]"); self.sleep(0.2)
+        s1 = self.state()
+        if s1["sessions"] != s0["sessions"] or s1.get("plan") != s0["plan"]:
+            probs.append("toggling the language changed workout data")
+        return not probs, probs[:10] or out
+
     def run(self):
         walks = []
         self.check("1 no JS errors on any screen (login, home, sheets, exercise, finish, progress)", self.c_screens)
@@ -1071,6 +1382,26 @@ class Suite:
         self.check("16 body check-in chart with 0, 1 and 5 entries (+ waist toggle)", self.c_body)
         self.check("17 Aim-for / Last-time boxes: equal, hug content, never wrap", self.c_aim)
         self.check("18 swim details sheet: optional, persists, shown in Progress, edit/remove, old swims", self.c_swim)
+        # ---- 简体中文: the same gates, again in Chinese (the English run above is unchanged) ----
+        walks_zh = []
+
+        def wz():
+            self.lang = "zh"
+            try:
+                for vp in VIEWPORTS:
+                    for day in (1, 2, 3):
+                        walks_zh.append(self.walk(day, vp))
+            finally:
+                self.lang = None
+            return True, ["walked in zh"]
+        self.check("19 i18n tables: every key in en+zh, program.js zh for all 23 exercises, photo captions, sw/index wiring", self.c_i18n_tables)
+        self.check("20 language: default by role, footer toggle, persists across reload and snapshot, garbage ignored", self.c_lang)
+        self.check("21 zh: no English words leak on any screen, sheet, toast or aria label", self.zh_screens)
+        self.check("22a zh: walk Day 1/2/3 at 360x640 and 390x844 (no JS errors)", wz)
+        self.check("22b zh: every exercise reachable; fits viewport; +/- keeps layout still; no animations", lambda: self.c_fit(walks_zh))
+        self.check("22c zh: safety invariants (tingle banner, Skip, doctor link)", lambda: self.zh(lambda: self.c_safety(walks_zh, "zh")))
+        self.check("23 zh: no page scroll on any non-Progress screen/sheet (360x640, 390x844, 412x915)", lambda: self.zh(self.c_noscroll))
+        self.check("24 zh: week strip identical circles; Aim-for boxes never wrap", lambda: self.zh(lambda: (lambda a, b: (a[0] and b[0], a[1] + b[1]))(self.c_strip(), self.c_aim())))
 
 
 def find_browser(explicit):

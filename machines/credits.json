@@ -2,6 +2,7 @@
  "bike": {
   "file": "bike.jpg",
   "shows": "upright home-style stationary exercise bike with console, side view",
+  "shows_zh": "直立式家用健身单车，带显示屏，侧面照",
   "title": "Cyclette JK 254",
   "author": "Air fans",
   "license": "CC0",
@@ -13,6 +14,7 @@
  "wristup": {
   "file": "wristup.jpg",
   "shows": "pile of light vinyl dumbbells (substitute for wrist hold)",
+  "shows_zh": "一堆轻的乙烯基哑铃（用来代替手腕静力支撑）",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",
@@ -24,6 +26,7 @@
  "wristdown": {
   "file": "wristdown.jpg",
   "shows": "pile of light vinyl dumbbells (substitute for wrist hold)",
+  "shows_zh": "一堆轻的乙烯基哑铃（用来代替手腕静力支撑）",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",
@@ -35,6 +38,7 @@
  "legpress": {
   "file": "legpress.jpg",
   "shows": "empty plate-loaded 45-degree leg press machine with seat and footplate",
+  "shows_zh": "空的挂片式 45° 腿举机，带座椅和脚踏板",
   "title": "Leg press machine",
   "author": "Teemeah",
   "license": "CC BY-SA 4.0",
@@ -46,6 +50,7 @@
  "row": {
   "file": "row.jpg",
   "shows": "plate-loaded seated/chest-supported row machine with chest pad and handles",
+  "shows_zh": "挂片式坐姿胸托划船机，带胸垫和把手",
   "title": "Back Machine",
   "author": "Aliva Sahoo",
   "license": "CC BY-SA 4.0",
@@ -57,6 +62,7 @@
  "legcurl": {
   "file": "legcurl.jpg",
   "shows": "leg curl machine (lying version, not seated) in use, shown in start/end positions",
+  "shows_zh": "腿弯举机（俯卧版，不是坐姿版），展示开始和结束两个位置",
   "title": "LyingLegCurlMachineExercise",
   "author": "GeorgeStepanek (per Commons metadata)",
   "license": "CC BY-SA 3.0",
@@ -68,6 +74,7 @@
  "bridge": {
   "file": "bridge.jpg",
   "shows": "woman lying on her back on an exercise mat (mat substitute for glute bridge)",
+  "shows_zh": "一位女士仰卧在运动垫上（用垫子代替臀桥）",
   "title": "Top view of a woman lying on the yoga mat",
   "author": "Shixart1985",
   "license": "CC BY 2.0",
@@ -79,6 +86,7 @@
  "deadbug": {
   "file": "deadbug.jpg",
   "shows": "woman lying on her back on an exercise mat (dead bug starting position)",
+  "shows_zh": "一位女士仰卧在运动垫上（死虫式的起始姿势）",
   "title": "Top view of a woman lying on the yoga mat",
   "author": "Shixart1985",
   "license": "CC BY 2.0",
@@ -90,6 +98,7 @@
  "boxsquat": {
   "file": "boxsquat.jpg",
   "shows": "two plain padded flat weight benches in a gym",
+  "shows_zh": "健身房里的两张普通软垫平凳",
   "title": "Two weight training benches",
   "author": "Wolfgang1018",
   "license": "CC BY-SA 3.0",
@@ -101,6 +110,7 @@
  "pulldown": {
   "file": "pulldown.jpg",
   "shows": "lat pulldown machine with overhead bar, cable stack and thigh pads",
+  "shows_zh": "高位下拉机，带头顶横杆、配重块和大腿垫",
   "title": "Lat pulldown machine 20180112",
   "author": "Santeri Viinamäki",
   "license": "CC BY-SA 4.0",
@@ -112,6 +122,7 @@
  "chestpress": {
   "file": "chestpress.jpg",
   "shows": "plate-loaded seated incline chest press machine with back pad and handles, front view",
+  "shows_zh": "挂片式坐姿上斜推胸机，带靠背垫和把手，正面照",
   "title": "Chest Incline",
   "author": "Aliva Sahoo",
   "license": "CC BY-SA 4.0",
@@ -123,6 +134,7 @@
  "abduction": {
   "file": "abduction.jpg",
   "shows": "seated hip abductor/adductor machine with back pad and leg pads",
+  "shows_zh": "坐姿髋外展/内收机，带靠背垫和腿垫",
   "title": "Hip abductor machine",
   "author": "Teemeah",
   "license": "CC BY-SA 4.0",
@@ -134,6 +146,7 @@
  "sideplank": {
   "file": "sideplank.jpg",
   "shows": "woman doing a side plank on an exercise mat",
+  "shows_zh": "一位女士在运动垫上做侧平板支撑",
   "title": "Girl exercising side plank",
   "author": "Tyler Read",
   "license": "CC BY 2.0",
@@ -145,6 +158,7 @@
  "curlup": {
   "file": "curlup.jpg",
   "shows": "woman doing a crunch / curl-up on an exercise mat",
+  "shows_zh": "一位女士在运动垫上做卷腹",
   "title": "Abdominal Exercise Training",
   "author": "Tyler Read",
   "license": "CC BY 2.0",
@@ -156,6 +170,7 @@
  "hipthrust": {
   "file": "hipthrust.jpg",
   "shows": "plain padded flat weight benches (substitute for hip thrust station)",
+  "shows_zh": "普通软垫平凳（用来代替臀推器械）",
   "title": "Two weight training benches",
   "author": "Wolfgang1018",
   "license": "CC BY-SA 3.0",
@@ -167,6 +182,7 @@
  "revpec": {
   "file": "revpec.jpg",
   "shows": "pec deck / fly machine with arm pads and seat (substitute for reverse pec deck)",
+  "shows_zh": "蝴蝶机，带手臂垫和座椅（用来代替反向飞鸟机）",
   "title": "Pec deck Fly",
   "author": "Aliva Sahoo",
   "license": "CC BY-SA 4.0",
@@ -178,6 +194,7 @@
  "legext": {
   "file": "legext.jpg",
   "shows": "seated leg extension machine with shin roller pad, in use",
+  "shows_zh": "坐姿腿屈伸机，带小腿滚垫，使用中",
   "title": "LegExtensionMachineExercise",
   "author": "GeorgeStepanek (per Commons metadata)",
   "license": "CC BY-SA 3.0",
@@ -189,6 +206,7 @@
  "cablerow": {
   "file": "cablerow.jpg",
   "shows": "woman using seated cable row with handle (close-up, station only partly visible)",
+  "shows_zh": "一位女士在用坐姿绳索划船机（近景，只拍到部分器械）",
   "title": "Woman using a seated cable row machine at the gym",
   "author": "Miguel Angel Omaña Rojas",
   "license": "CC0",
@@ -200,6 +218,7 @@
  "adduction": {
   "file": "adduction.jpg",
   "shows": "seated hip abductor/adductor machine with back pad and leg pads (same machine does both)",
+  "shows_zh": "坐姿髋外展/内收机，带靠背垫和腿垫（同一台机器两种用法）",
   "title": "Hip abductor machine",
   "author": "Teemeah",
   "license": "CC BY-SA 4.0",
@@ -211,6 +230,7 @@
  "wristext": {
   "file": "wristext.jpg",
   "shows": "pile of light vinyl dumbbells",
+  "shows_zh": "一堆轻的乙烯基哑铃",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",
@@ -222,6 +242,7 @@
  "wristflex": {
   "file": "wristflex.jpg",
   "shows": "pile of light vinyl dumbbells",
+  "shows_zh": "一堆轻的乙烯基哑铃",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",
@@ -233,6 +254,7 @@
  "rotation": {
   "file": "rotation.jpg",
   "shows": "pile of light vinyl dumbbells",
+  "shows_zh": "一堆轻的乙烯基哑铃",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",
@@ -244,6 +266,7 @@
  "thumbup": {
   "file": "thumbup.jpg",
   "shows": "pile of light vinyl dumbbells",
+  "shows_zh": "一堆轻的乙烯基哑铃",
   "title": "Colorful pile of dumbbells at the gym",
   "author": "Ser Amantio di Nicolao",
   "license": "CC BY-SA 4.0",

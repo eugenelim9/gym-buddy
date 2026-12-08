@@ -429,3 +429,9 @@ h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
  .fin{padding-top:8px}.fin .photo{width:min(24vw,84px)}
 }
 @media (max-width:420px){.exhead .vbtn{padding:0 8px;font-size:13px}.exbtns{gap:4px}.exhead{gap:4px}.exhead .tag{padding:4px 8px;font-size:11px}}
+/* 简体中文: system CJK fonts (PingFang on iOS, Noto Sans SC on Android, YaHei on Windows), no letter-spacing/uppercase on Han text, gentle line breaking */
+html[lang="zh-CN"] *{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif}
+html[lang="zh-CN"] *{letter-spacing:0!important;text-transform:none!important}
+html[lang="zh-CN"] body{line-height:1.45}
+html[lang="zh-CN"] h1,html[lang="zh-CN"] h2,html[lang="zh-CN"] .hl,html[lang="zh-CN"] .cue,html[lang="zh-CN"] .safety,html[lang="zh-CN"] .mute,html[lang="zh-CN"] .small{line-break:strict;word-break:normal;overflow-wrap:anywhere;text-wrap:pretty}
+html[lang="zh-CN"] h1,html[lang="zh-CN"] .big{-webkit-text-stroke:3.5px #3B2330;font-weight:800}
