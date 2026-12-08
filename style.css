@@ -372,3 +372,5 @@ h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
 /* the "Aim for / Last time" boxes keep a fixed height so a kg change that re-wraps the text can never move the set rows below */
 .target{align-items:flex-start;min-height:81px}
 .target>div{min-height:81px;overflow:hidden}
+
+@media (max-height:800px){.bar .btn.prev{flex-basis:48px;width:48px;height:48px;min-height:48px;font-size:30px}}

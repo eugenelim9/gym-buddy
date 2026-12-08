@@ -346,7 +346,7 @@ function vExercise(sess) {
   }
   h += `</div>`;
   const last_ = pos === list.length - 1;
-  h += `<div class="bar">${skipped ? '' : `<button class="btn ghost" data-a="skip">Skip</button>`}<button class="btn ${last_ ? 'sage' : ''}" data-a="next">${last_ ? 'Finish' : 'Next'}</button></div>`;
+  h += `<div class="bar">${pos > 0 ? `<button class="btn ghost prev" data-a="prev" aria-label="Previous exercise">‹</button>` : ''}${skipped ? '' : `<button class="btn ghost" data-a="skip">Skip</button>`}<button class="btn ${last_ ? 'sage' : ''}" data-a="next">${last_ ? 'Finish' : 'Next'}</button></div>`;
   return h;
 }
 function setRow(e, s, i) {
@@ -391,7 +391,7 @@ function vFinish(sess) {
   ${st.skipped.length ? `<div class="mute small">Skipped: ${esc(st.skipped.join(', '))}</div>` : ''}
   ${st.open.length ? `<div class="mute small" style="margin-top:6px">Not done yet: ${esc(st.open.join(', '))}. <button class="link" data-a="sheet" data-k="overview">Go back to one</button></div>` : ''}
   <div class="card" style="text-align:left"><b>Any arm or back pain?</b><div class="opts"><button class="opt ${sess.pain === 'none' ? 'on' : ''}" data-a="pain" data-k="none">None</button><button class="opt ${sess.pain === 'mild' ? 'on' : ''}" data-a="pain" data-k="mild">Mild</button><button class="opt bad ${sess.pain === 'bad' ? 'on' : ''}" data-a="pain" data-k="bad">Bad</button></div><div class="mute small">Optional. It helps the app decide whether to raise weights next time.</div></div></div>
-  <div class="bar"><button class="btn ghost" data-a="back">Back</button><button class="btn sage" data-a="save">Save workout 💗</button></div>`;
+  <div class="bar"><button class="btn ghost" data-a="back">Back to last exercise</button><button class="btn sage" data-a="save">Save workout 💗</button></div>`;
 }
 function countUp() {
   const el = document.getElementById('cnt'); if (!el) return;
@@ -589,7 +589,7 @@ $app.addEventListener('touchend', e => {
   const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
   if (Math.abs(dx) < 70 || Math.abs(dy) > 60) return;
   const s = active(); if (!s) return;
-  if (dx < 0) { A.next(); render(); } else if ((s.pos || 0) > 0) { s.pos--; ui.video = false; setRest(0); save(); render(); scrollTo(0, 0); }
+  if (dx < 0) { A.next(); render(); } else if ((s.pos || 0) > 0) { A.prev(); render(); scrollTo(0, 0); }
 }, { passive: true });
 
 /* ---------- actions ---------- */
@@ -627,6 +627,7 @@ const A = {
     const v = parseFloat(String(el.value).replace(',', '.')); if (isNaN(v) || v < 0) return;
     L.sets[i][f] = v; if (f === 'w') for (let j = i + 1; j < L.sets.length; j++) if (!L.sets[j].ok) L.sets[j].w = v; save();
   },
+  prev() { const s = active(); if (s && (s.pos || 0) > 0) { s.pos--; ui.video = false; ui.sheet = null; setRest(0); save(); } },
   skip() { const { s, it } = cur(); s.log[it.id].skipped = true; save(); toast('Skipped. No problem.'); A.next(); },
   unskip() { const { s, it } = cur(); s.log[it.id].skipped = false; save(); },
   how(k) { ui.how = k; ui.sheet = 'how'; },
