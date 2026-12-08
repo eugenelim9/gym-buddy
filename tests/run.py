@@ -42,6 +42,17 @@ JS_FIND = r"""((sel,txt)=>{
   if(r.bottom<0||r.top>innerHeight){e.scrollIntoView({block:'center'});r=e.getBoundingClientRect()}
   return [r.x+r.width/2,r.y+r.height/2]})"""
 
+JS_FIT = r"""(()=>{const d=document.documentElement,b=document.querySelector('.sheet>div'),r=b&&b.getBoundingClientRect();
+  return {sh:d.scrollHeight,bsh:document.body.scrollHeight,ih:innerHeight,sheet:!!b,top:r?r.top:0,bottom:r?r.bottom:0}})()"""
+
+JS_STRIP = r"""(()=>{const st=document.querySelector('.strip');if(!st)return null;
+  const dots=[...st.querySelectorAll('.dot')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
+  const lt=[...st.querySelectorAll('.dayc')].map(e=>{const t=[...e.childNodes].find(n=>n.nodeType===3),g=document.createRange();g.selectNodeContents(t);const r=g.getBoundingClientRect();return [r.x+r.width/2,r.y]});
+  const cs=getComputedStyle(st.querySelector('.dot.today')||st.querySelector('.dot'));
+  const sr=st.getBoundingClientRect(),z=parseFloat(document.getElementById('app').style.zoom)||1;
+  const rel=dots.map(d=>[(d[0]-sr.x)/z,(d[1]-sr.y)/z,d[2]/z,d[3]/z]);
+  return {dots,rel,lt,today:st.querySelectorAll('.dot.today').length,ring:cs.boxShadow,outline:cs.outlineStyle,cls:[...st.querySelectorAll('.dot')].map(e=>e.className.replace('dot','').trim())}})()"""
+
 JS_STATE = "JSON.parse(localStorage.getItem('gymbuddy.v1')||'null')"
 
 JS_ANIMS = r"""[...document.getAnimations()].filter(a=>{if(a.playState!=='running'&&a.playState!=='pending')return false;const t=a.effect&&a.effect.target;return !(t&&t.closest&&t.closest('.floaties'))})
@@ -169,6 +180,8 @@ class Suite:
         sys.stdout.flush()
 
     def check(self, name, fn):
+        if getattr(self, "only", None) and name.split()[0] not in self.only:
+            return
         self.take_errors()
         try:
             ok, ev = fn()
@@ -210,8 +223,7 @@ class Suite:
             screens.append(s)
             if i < len(expect) - 1:
                 self.click('.bar [data-a=next]')
-        self.click('.bar [data-a=next]')  # Finish
-        self.settle()
+        self.press_next()  # Finish (+ 'Finish anyway' if the Almost-there sheet shows)
         fin = self.snap()["fin"]
         return {"day": day, "vp": vp, "screens": screens, "finish_reached": fin}
 
@@ -263,7 +275,7 @@ class Suite:
         self.set_viewport(*VIEWPORTS[1])
         self.fresh(0, auth=False); trail.append("login")
         self.fresh(4); trail.append("home")
-        for k in ("doctor", "notes", "backup", "request", "pick"):
+        for k in ("doctor", "notes", "backup", "request", "pick", "plan"):
             self.click(f'.foot [data-a=sheet][data-k={k}], [data-a=sheet][data-k={k}]'); self.sleep(0.2)
             assert self.has(".sheet"), f"sheet {k} did not open"
             self.click(".sheet .btn[data-a=closesheet]"); self.sleep(0.1); trail.append("sheet:" + k)
@@ -286,7 +298,7 @@ class Suite:
         for _ in range(30):
             if self.snap()["fin"]:
                 break
-            self.click('.bar [data-a=next]'); self.sleep(0.05)
+            self.press_next()
         assert self.snap()["fin"], "never reached finish screen"
         trail.append("finish")
         self.click('[data-a=save]'); self.settle(); trail.append("save->home")
@@ -379,7 +391,7 @@ class Suite:
         for _ in range(40):
             if self.snap()["fin"]:
                 break
-            self.click('.bar [data-a=next]'); self.sleep(0.05)
+            self.press_next()
         fin = self.snap()["fin"]
         txt = self.ev("document.body.innerText")
         shows = "You did it" in txt and "1 skipped" in txt and self.has("[data-a=pain][data-k=none]") and self.has("[data-a=pain][data-k=bad]")
@@ -413,9 +425,9 @@ class Suite:
         return ok, out
 
     def c_find(self):
-        """check 10: 'Find it' machine photos: files, credits, button on every exercise, image really loads, fits"""
+        """check 10: 'Example' machine photos: files, data, button on every exercise, image really loads, fits; no photo credits in the UI"""
         probs, n = [], 0
-        P = self.ev("window.PROGRAM")
+        P = self.prog()
         cred = json.loads(self.fetch_text("machines/credits.json"))
         for i, e in P["ex"].items():
             path = os.path.join(ROOT, "machines", i + ".jpg")
@@ -440,7 +452,7 @@ class Suite:
                 for want in P["warmup"] + d["main"] + P["finisher"]:
                     self.settle()
                     if not self.has(".exhead [data-a=sheet][data-k=find]"):
-                        probs.append(f"{vp} day{day} {want}: no Find it button")
+                        probs.append(f"{vp} day{day} {want}: no Example button")
                     else:
                         wide = self.ev("(()=>{const h=document.querySelector('.exhead');return h.scrollWidth>h.clientWidth+1||document.documentElement.scrollWidth>innerWidth})()")
                         if wide:
@@ -453,18 +465,20 @@ class Suite:
                                 break
                             self.sleep(0.1)
                         if not self.has(".sheet"):
-                            probs.append(f"{vp} day{day} {want}: Find it did not open a sheet"); continue
+                            probs.append(f"{vp} day{day} {want}: Example did not open a sheet"); continue
                         info = self.ev("(()=>{const i=document.querySelector('.sheet img.mimg'),s=document.querySelector('.sheet>div');"
                                        "return {src:i&&i.getAttribute('src'),nw:i&&i.naturalWidth,alt:i&&i.alt,ih:innerHeight,h:i&&i.getBoundingClientRect().height,"
-                                       "sh:document.documentElement.scrollHeight,credit:/Photo: /.test(s.textContent),btn:!!s.querySelector('.btn[data-a=closesheet]'),"
+                                       "sh:document.documentElement.scrollHeight,credit:/Photo: |licen[cs]e|credit/i.test(s.textContent),title:document.querySelector('.sheet h2').textContent,label:document.querySelector('.exhead [data-k=find]').textContent,aria:document.querySelector('.exhead [data-k=find]').getAttribute('aria-label'),btn:!!s.querySelector('.btn[data-a=closesheet]'),"
                                        "bottom:s.getBoundingClientRect().bottom,top:s.getBoundingClientRect().top}})()")
                         n += 1
                         if not ok or info["src"] != f"machines/{want}.jpg" or not info["alt"]:
                             probs.append(f"{vp} day{day} {want}: image not loaded / wrong ({info})")
                         if info["h"] > info["ih"] * 0.45 + 1:
                             probs.append(f"{vp} {want}: image {info['h']:.0f}px taller than 45vh")
-                        if info["sh"] > info["ih"] or not info["credit"] or not info["btn"] or info["top"] < 0:
-                            probs.append(f"{vp} {want}: sheet does not fit / no credit / no Close ({info})")
+                        if info["sh"] > info["ih"] or info["credit"] or not info["btn"] or info["top"] < 0:
+                            probs.append(f"{vp} {want}: sheet does not fit / shows a credit line / no Close ({info})")
+                        if not info["title"].startswith("Example") or "Example" not in info["label"] or "example" not in (info["aria"] or "").lower():
+                            probs.append(f"{vp} {want}: label/title not 'Example' ({info['label']!r}, {info['title']!r}, {info['aria']!r})")
                         self.click(".sheet .btn[data-a=closesheet]"); self.sleep(0.1)
                         if self.snap()["name"] != before["name"]:
                             probs.append(f"{vp} {want}: closing the sheet changed the screen")
@@ -484,13 +498,536 @@ class Suite:
                 probs.append(f"swapped to {sw} but photo is {src}")
         # lazy: no machines/ request on a plain exercise screen
         cred_pg = self.ev("performance.getEntriesByType('resource').filter(r=>/machines\\/[a-z]+\\.jpg/.test(r.name)).length")
-        # credits sheet in footer
+        # photo credits are gone from the UI, kept in the repo docs
         self.fresh(4)
-        self.click(".foot [data-a=sheet][data-k=credits]"); self.sleep(0.4)
-        cnt = self.ev("document.querySelectorAll('.sheet a[href^=\"http\"]').length")
-        if cnt < len(P["ex"]) + sum(1 for c in cred.values() if c.get("license_url")):
-            probs.append(f"credits sheet lists only {cnt} links (expected one source + one licence link each)")
-        return not probs, probs or [f"{len(P['ex'])} photos < 80 KB with credits; Find it opens a loaded image on {n} screens at both viewports (<=45vh, no page scroll); swap shows swapped photo; credits sheet has {cnt} links; images not preloaded ({cred_pg} jpg fetched before first open)"]
+        foot = self.ev("document.querySelector('.foot').innerText")
+        if "credit" in foot.lower() or self.has("[data-k=credits]"):
+            probs.append("footer still shows Photo credits")
+        doc = open(os.path.join(ROOT, "machines", "CREDITS.md"), encoding="utf-8").read()
+        readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+        for i_, c in cred.items():
+            if c["author"] not in doc or c["license"] not in doc:
+                probs.append(f"machines/CREDITS.md misses attribution for {i_}")
+        if "CREDITS.md" not in readme or "Wikimedia" not in readme:
+            probs.append("README.md does not point at the attribution")
+        return not probs, probs or [f"{len(P['ex'])} photos < 80 KB with data; Example opens a loaded image on {n} screens at both viewports (<=45vh, no page scroll, no credit line, title 'Example: ...'); footer has no Photo credits; attribution kept in README.md + machines/CREDITS.md ({len(cred)} entries)"]
+
+    # ================= deterministic clock + seeded states (checks 11+) =================
+    def freeze(self, y, mo, d, h=10):
+        """pin `new Date()` / Date.now() in every page load to a known day (ticks on from there)"""
+        self.unfreeze()
+        src = ("(()=>{const R=Date,base=new R(%d,%d,%d,%d,0,0).getTime(),t0=R.now(),now=()=>base+(R.now()-t0);"
+               "class D extends R{constructor(...a){if(a.length===0)super(now());else super(...a)}static now(){return now()}}window.Date=D})()") % (y, mo - 1, d, h)
+        self.frz = self.page.call("Page.addScriptToEvaluateOnNewDocument", source=src)["identifier"]
+
+    def unfreeze(self):
+        if getattr(self, "frz", None):
+            self.page.call("Page.removeScriptToEvaluateOnNewDocument", identifier=self.frz)
+            self.frz = None
+
+    def boot(self, vp, S, auth=True):
+        self.set_viewport(*vp)
+        self.page.goto(self.base)
+        parts = ["localStorage.clear()", "localStorage.setItem('gymbuddy.photo','data:image/gif;base64,R0lGODlhAQABAAAAACw=')"]
+        if auth:
+            parts.append("localStorage.setItem('gymbuddy.auth'," + json.dumps(json.dumps(FAKE_AUTH)) + ")")
+        if S is not None:
+            S = dict(S)
+            S.setdefault("sessions", []); S.setdefault("swims", []); S.setdefault("seen", True)
+            S["t"] = int(time.time() * 1000)
+            parts.append("localStorage.setItem('gymbuddy.v1'," + json.dumps(json.dumps(S)) + ")")
+        self.ev("(()=>{" + ";".join(parts) + "})()")
+        self.page.reload(); self.sleep(0.3); self.settle()
+
+    def mk(self, P, date, day, done=True, add=0.0, tick=None, pain=None, skipped=(), pos=None, fin=False):
+        """a session; tick = {exercise id: ticked sets, -1 = no log at all}, default everything ticked"""
+        ids = P["warmup"] + P["days"][str(day)]["main"] + P["finisher"]
+        log = {}
+        for i in ids:
+            e = P["ex"][i]; n = e.get("sets12") or 1
+            t = n if tick is None else tick.get(i, n)
+            if t == -1:
+                continue
+            w = (e.get("start", 0) + add) if e.get("kind") in ("machine", "dumbbell") else 0
+            r = (e.get("secs") or 0) if e.get("kind") == "timed" else e.get("lo", 10)
+            log[i] = {"sets": [{"w": w, "r": r, "ok": k < t} for k in range(n)]}
+            if i in skipped:
+                log[i]["skipped"] = True
+        self._sid = getattr(self, "_sid", 1700000100000) + 1
+        s = {"id": self._sid, "date": date, "day": day, "done": done, "pos": len(ids) - 1 if pos is None else pos, "log": log, "swaps": {}}
+        if pain:
+            s["pain"] = pain
+        if fin:
+            s["fin"] = True
+        return s
+
+    def press_next(self):
+        """Next/Finish; if the 'Almost there' sheet appears, take 'Finish anyway'"""
+        self.click(".bar [data-a=next]"); self.sleep(0.15)
+        if self.has(".sheet [data-a=finishanyway]"):
+            self.click(".sheet [data-a=finishanyway]"); self.sleep(0.1)
+        self.settle()
+
+    def close_sheet(self):
+        self.page.mouse_click(5, 5); self.sleep(0.2)
+
+    def prog(self):
+        self.page.goto(self.base)
+        return self.ev("window.PROGRAM")
+
+    def fitm(self):
+        return self.ev(JS_FIT)
+
+    # ---------- 11 week strip alignment ----------
+    def c_strip(self):
+        P = self.prog(); probs, out = [], []
+        D = lambda d: f"2026-12-{d:02d}"
+        mkd = lambda d, day: self.mk(P, D(d), day, tick={})
+        st = {
+            "empty": {"plan": [1, 3, 5]},
+            "planned": {"plan": [0, 2, 6]},
+            "gym done": {"plan": [1, 3, 5], "sessions": [mkd(7, 1), mkd(8, 2), mkd(9, 3)]},
+            "swim": {"plan": [1, 3, 5], "swims": [D(7), D(8), D(9), D(10)]},
+            "today": {"plan": [2, 3, 4]},
+            "mixed": {"plan": [2, 4, 6], "sessions": [mkd(7, 1), mkd(9, 2)], "swims": [D(8), D(9)]},
+        }
+        self.freeze(2026, 12, 9)
+        try:
+            for vp in VIEWPORTS:
+                ref = None
+                for name, S in st.items():
+                    self.boot(vp, S)
+                    m = self.ev(JS_STRIP); tag = f"{vp[0]}x{vp[1]} {name}"
+                    probs += self.strip_probs(m, tag)
+                    if ref is None:
+                        ref = m
+                        d = m["rel"]; cx = [x[0] + x[2] / 2 for x in d]
+                        out.append(f"{vp[0]}x{vp[1]}: 7 dots {d[0][2]:g}x{d[0][3]:g}px (CSS px), all at y={d[0][1]:g} in the strip, centre spacing {min(cx[i+1]-cx[i] for i in range(6)):.2f}-{max(cx[i+1]-cx[i] for i in range(6)):.2f}px")
+                    else:
+                        for a, b in zip(ref["rel"], m["rel"]):
+                            if any(abs(p - q) > 0.05 for p, q in zip(a[1:], b[1:])):
+                                probs.append(f"{tag}: a dot's top/size changed vs 'empty' state (relative to the strip, zoom removed) {a} -> {b}"); break
+                    if name == "mixed":
+                        self.click(".nav [data-a=go][data-k=progress]"); self.settle()
+                        probs += self.strip_probs(self.ev(JS_STRIP), f"{vp[0]}x{vp[1]} progress")
+                    if name in ("gym done", "swim", "mixed") and not (m["cls"].count("gym") + m["cls"].count("swim")):
+                        probs.append(f"{tag}: no gym/swim dots rendered ({m['cls']})")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:10] or (out + ["same width/height/top/spacing in 6 states (empty, planned, gym done, swim, today, mixed) on Home; Progress strip measured too; today ring is a box-shadow"])
+
+    def strip_probs(self, m, tag):
+        pr = []
+        if not m or len(m["dots"]) != 7:
+            return [f"{tag}: strip has {len((m or {}).get('dots', []))} dots"]
+        d = m["dots"]
+        for k, nm in ((2, "width"), (3, "height"), (1, "top")):
+            vals = [x[k] for x in d]
+            if max(vals) - min(vals) > 0.01:
+                pr.append(f"{tag}: dot {nm} differs {min(vals):.2f}..{max(vals):.2f}")
+        cx = [x[0] + x[2] / 2 for x in d]; gaps = [cx[i + 1] - cx[i] for i in range(6)]
+        if max(gaps) - min(gaps) > 0.5:
+            pr.append(f"{tag}: uneven spacing {min(gaps):.2f}..{max(gaps):.2f}")
+        lt = m["lt"]
+        if max(y for _, y in lt) - min(y for _, y in lt) > 0.5:
+            pr.append(f"{tag}: day letters not on one baseline")
+        if any(abs(lt[i][0] - cx[i]) > 0.7 for i in range(7)):
+            pr.append(f"{tag}: a letter is not centred over its circle")
+        if m["today"] != 1 or m["outline"] != "none" or m["ring"] == "none":
+            pr.append(f"{tag}: today ring should be one box-shadow (today={m['today']} outline={m['outline']} ring={m['ring'][:20]})")
+        return pr
+
+    # ---------- 12 choose my 3 days ----------
+    def c_plan(self):
+        P = self.prog(); probs, out = [], []
+        base = {"start": "2026-12-07"}
+        planned_idx = lambda: self.ev("[...document.querySelectorAll('.strip')[0].querySelectorAll('.dot')].map((e,i)=>e.classList.contains('plan')?i:-1).filter(i=>i>=0)")
+        self.freeze(2026, 12, 9)
+        try:
+            for vp in VIEWPORTS:
+                tag = f"{vp[0]}x{vp[1]}"
+                self.boot(vp, base)
+                if planned_idx() != [0, 2, 4]:
+                    probs.append(f"{tag}: default plan dashes {planned_idx()} (want Mon/Wed/Fri = [0,2,4])")
+                self.click("[data-a=sheet][data-k=plan]"); self.sleep(0.25)
+                info = self.ev("""(()=>{const c=[...document.querySelectorAll('.sheet .chd-b')],sv=document.querySelector('.sheet [data-a=saveplan]');
+                  return {letters:c.map(x=>x.textContent).join(''),on:c.filter(x=>x.classList.contains('on')).map(x=>+x.dataset.k),dis:sv.disabled,text:document.querySelector('.sheet').innerText}})()""")
+                if info["letters"] != "MTWTFSS" or info["on"] != [1, 3, 5] or info["dis"]:
+                    probs.append(f"{tag}: sheet start state {info['letters']} {info['on']} disabled={info['dis']}")
+                if "Pick the 3 days that suit you. You can change this any time, and you can always train on other days too." not in info["text"]:
+                    probs.append(f"{tag}: friendly copy missing")
+                m = self.fitm()
+                if m["sh"] > m["ih"]:
+                    probs.append(f"{tag}: plan sheet scrolls the page")
+                self.click(".sheet .chd-b[data-k=\"1\"]"); self.sleep(0.1)  # deselect Mon -> 2 chosen
+                dis2 = self.ev("document.querySelector('.sheet [data-a=saveplan]').disabled")
+                self.page.mouse_click(*self.ev(f"{JS_FIND}('.sheet [data-a=saveplan]')")); self.sleep(0.1)
+                if not dis2 or not self.has(".sheet .chd-b") or self.state().get("plan") not in (None, [1, 3, 5]):
+                    probs.append(f"{tag}: Save should be disabled with 2 chosen (disabled={dis2})")
+                self.click(".sheet .chd-b[data-k=\"2\"]"); self.sleep(0.1)  # Tue -> 3 chosen
+                self.click(".sheet .chd-b[data-k=\"6\"]"); self.sleep(0.1)  # 4th is ignored
+                on = self.ev("[...document.querySelectorAll('.sheet .chd-b.on')].map(x=>+x.dataset.k)")
+                if sorted(on) != [2, 3, 5]:
+                    probs.append(f"{tag}: exactly 3 selectable failed: {on}")
+                self.click(".sheet [data-a=saveplan]"); self.sleep(0.2)
+                if self.state().get("plan") != [2, 3, 5] or self.has(".sheet"):
+                    probs.append(f"{tag}: save did not store [2,3,5]: {self.state().get('plan')}")
+                if planned_idx() != [1, 2, 4]:
+                    probs.append(f"{tag}: strip dashes after save {planned_idx()} (want Tue/Wed/Fri = [1,2,4])")
+                self.page.reload(); self.sleep(0.3); self.settle()
+                if planned_idx() != [1, 2, 4] or self.state().get("plan") != [2, 3, 5]:
+                    probs.append(f"{tag}: plan did not persist after reload")
+                # bad plans fall back to Mon/Wed/Fri
+                for bad in ([1, 1, 2], [9, 1, 2], "abc", [1, 2], [1.5, 2, 3]):
+                    self.boot(vp, dict(base, plan=bad))
+                    if planned_idx() != [0, 2, 4]:
+                        probs.append(f"{tag}: bad plan {bad!r} gave {planned_idx()}")
+                out.append(f"{tag}: 3 of 7 only, Save disabled until 3, saved [2,3,5], strip dashes Tue/Wed/Fri, persists, 5 bad plans fall back")
+            # merge safety: an import without a plan keeps / defaults it
+            self.boot(VIEWPORTS[0], dict(base, plan=[0, 2, 4]))
+            if self.state().get("plan") != [0, 2, 4]:
+                probs.append("stored plan [0,2,4] was rewritten on load")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:10] or out
+
+    # ---------- 13 next workout is by rotation, not weekday ----------
+    def c_nextday(self):
+        P = self.prog(); probs, out = [], []
+        D = lambda d: f"2026-12-{d:02d}"
+        mkd = lambda d, day: self.mk(P, D(d), day, tick={})
+        names = {k: v["name"] for k, v in P["days"].items()}
+        cases = [  # (label, today(day-of-month), done sessions, expected day, planned?)
+            ("Sat off-plan, nothing done", 12, [], 1, False),
+            ("Sat off-plan, Day 1 done Mon", 12, [mkd(7, 1)], 2, False),
+            ("Sat off-plan, Day 1+3 done", 12, [mkd(7, 1), mkd(11, 3)], 2, False),
+            ("Sat off-plan, all 3 done (Day 3 last)", 12, [mkd(7, 1), mkd(9, 2), mkd(11, 3)], 1, False),
+            ("Sat off-plan, only last week's Day 2", 12, [mkd(1, 2)], 1, False),
+            ("Fri planned, Day 1 done Mon", 11, [mkd(7, 1)], 2, True),
+            ("Wed planned, nothing done", 9, [], 1, True),
+            ("Wed planned, Day 2 done Tue", 9, [mkd(8, 2)], 1, True),
+        ]
+        try:
+            for label, day, sess, want, planned in cases:
+                self.freeze(2026, 12, day)
+                self.boot(VIEWPORTS[1], {"start": "2026-12-07", "sessions": sess})
+                txt = self.ev("document.querySelector('.card').innerText")
+                if planned:
+                    ok = f"TODAY · DAY {want}" in txt.upper().replace("TODAY ·", "TODAY ·") and names[str(want)] in txt and not self.has("button", "Feel like training")
+                    sel = ".card [data-a=start]"
+                else:
+                    ok = "REST DAY" in txt.upper() and f"Feel like training today? Do Day {want}" in txt
+                    sel = ".card [data-a=start]"
+                if not ok:
+                    probs.append(f"{label}: card shows {txt[:90]!r}"); continue
+                self.click(sel); self.settle()
+                a = [s for s in self.state()["sessions"] if not s["done"]]
+                if len(a) != 1 or a[0]["day"] != want or a[0]["date"] != D(day):
+                    probs.append(f"{label}: started {a} (want Day {want})")
+                out.append(f"{label} -> Day {want}")
+            # done today: no extra button
+            self.freeze(2026, 12, 12)
+            self.boot(VIEWPORTS[1], {"start": "2026-12-07", "sessions": [mkd(12, 1)]})
+            txt = self.ev("document.querySelector('.card').innerText")
+            if "Workout done" not in txt or self.has("button", "Feel like training"):
+                probs.append(f"done today card wrong: {txt[:80]!r}")
+            # hero copy: two lines, no full stops (week 1 and week 8)
+            for start, want in (("2026-12-07", "2 sets of everything\nKeep it easy"), ("2026-10-19", "Steady wins")):
+                self.freeze(2026, 12, 11)
+                self.boot(VIEWPORTS[0], {"start": start})
+                t = self.ev("document.querySelector('.hero .small').innerText")
+                if t != want:
+                    probs.append(f"hero subtitle {t!r} != {want!r}")
+                m = self.fitm()
+                if m["sh"] > m["ih"]:
+                    probs.append(f"hero change made Home scroll {m['sh']}>{m['ih']}")
+            # weekly ring/hearts stay /3
+            self.boot(VIEWPORTS[0], {"start": "2026-12-07", "sessions": [mkd(7, 1)]})
+            if "/3" not in self.ev("document.querySelector('.wring').innerText.replace(/\\s/g,'')"):
+                probs.append("weekly ring no longer /3")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:10] or out + ["done today shows Done with no extra button; hero 2 lines / no full stops; ring stays /3"]
+
+    # ---------- 14 no page scroll on every non-Progress screen ----------
+    def c_noscroll(self):
+        P = self.prog(); probs, n = [], 0
+        D = lambda d: f"2026-12-{d:02d}"
+        note = "Seat 4, back pad 3, handles wide, left foot forward, strap loose, grip soft"[:80]
+        notes = {i: note for i in P["ex"]}
+        base = {"start": "2026-10-19", "plan": [1, 3, 5], "notes": notes}
+        peek = []
+
+        def chk(tag):
+            nonlocal n
+            m = self.fitm(); n += 1
+            if m["sh"] > m["ih"] or m["bsh"] > m["ih"]:
+                probs.append(f"{tag}: page scrolls ({m['sh']} > {m['ih']})")
+            if m["sheet"] and (m["top"] < -0.5 or m["bottom"] > m["ih"] + 0.5):
+                probs.append(f"{tag}: sheet leaves the screen (top {m['top']:.0f} bottom {m['bottom']:.0f} of {m['ih']})")
+            return m
+
+        home_sess = [self.mk(P, D(7), 1, tick={}, pain="bad"), self.mk(P, D(9), 3, tick={}, pain="bad")]
+        day2_done = [self.mk(P, D(9), 2, tick={})]
+        vp3 = VIEWPORTS + [(412, 915)]
+        try:
+            for vp in vp3:
+                tg = f"{vp[0]}x{vp[1]}"
+                self.unfreeze()
+                self.set_viewport(*vp); self.fresh(1, auth=False); chk(tg + " login")
+                self.freeze(2026, 12, 11)
+                self.boot(vp, dict(base, sessions=home_sess))
+                m = chk(tg + " home (Day 2, 6 exercises, week 8, soreness banner)")
+                pl = self.ev("(()=>{const p=document.querySelector('.plist');return p&&[p.scrollHeight,p.clientHeight,getComputedStyle(p).overflowY]})()")
+                if not pl:
+                    probs.append(f"{tg}: plan list missing")
+                else:
+                    peek.append(f"{tg} plan list box {pl[1]}px of {pl[0]}px")
+                for k in ("doctor", "notes", "backup", "request", "pick", "plan"):
+                    self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.25); chk(f"{tg} sheet {k}"); self.close_sheet()
+                self.click(".prow"); self.sleep(0.25); chk(tg + " sheet how-to"); self.close_sheet()
+                self.click("[data-a=swim]"); self.sleep(0.25); chk(tg + " sheet swim"); self.close_sheet()
+                # tapping a plan row then closing keeps the list capped (no page scroll after re-render)
+                chk(tg + " home after sheets")
+                self.boot(vp, dict(base, sessions=day2_done))
+                self.click(".strip .dot.gym"); self.sleep(0.3); chk(tg + " history day sheet (13 rows)"); self.close_sheet()
+                self.freeze(2026, 12, 12)
+                self.boot(vp, dict(base, sessions=home_sess)); chk(tg + " home rest day + Feel like training")
+                self.freeze(2026, 12, 11)
+                self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, done=False, tick={}, pos=3)])); chk(tg + " home in progress")
+                self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, tick={})])); chk(tg + " home done today")
+                # exercise screens of the 13-step Day 2 at week 8 with long setup notes
+                act = self.mk(P, D(11), 2, done=False, tick={i: -1 for i in P["ex"]}, pos=0)
+                self.boot(vp, dict(base, sessions=home_sess + [act]))
+                ids = P["warmup"] + P["days"]["2"]["main"] + P["finisher"]
+                for idx, eid in enumerate(ids):
+                    self.settle(); chk(f"{tg} exercise {idx+1} {eid}")
+                    if idx in (3, 4):
+                        for k in ("overview", "swap", "setup", "tempo", "find"):
+                            if self.has(f"[data-a=sheet][data-k={k}]"):
+                                self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.4); chk(f"{tg} sheet {k} on {eid}"); self.close_sheet()
+                    if idx < len(ids) - 1:
+                        self.click(".bar [data-a=next]")
+                self.click(".bar [data-a=next]"); self.sleep(0.3)
+                if not self.has(".sheet [data-a=finishanyway]"):
+                    probs.append(f"{tg}: finish-check sheet did not open")
+                else:
+                    m = chk(tg + " finish-check sheet (13 incomplete)")
+                    peek.append(f"{tg} finish-check list {self.ev('(()=>{const l=document.querySelector(\".fclist\");return l.clientHeight+\"/\"+l.scrollHeight})()')}")
+                # finish screen worst case: many personal bests + skipped + one not done
+                prev = self.mk(P, "2026-11-30", 2, add=-5)
+                cur = self.mk(P, D(11), 2, done=False, add=0, skipped=(P["days"]["2"]["main"][1],), tick={P["days"]["2"]["main"][2]: -1}, fin=True)
+                self.boot(vp, dict(base, sessions=[prev, cur])); chk(tg + " finish screen (bests + skipped + not done)")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:12] or [f"{n} screens/sheets x 3 phones (360x640, 390x844, 412x915): page never scrolls, sheets stay on screen"] + peek[:4]
+
+    # ---------- 15 finish confirmation ----------
+    def c_finish(self):
+        P = self.prog(); probs, out = [], []
+        import datetime
+        today = datetime.date.today().isoformat()
+        main = P["days"]["1"]["main"]; nm = lambda i: P["ex"][i]["name"]
+        n2 = P["ex"][main[2]].get("sets12") or 1
+        base = {"start": today}
+        part = {main[1]: -1, main[2]: 1}
+        rows = lambda: self.ev("[...document.querySelectorAll('.sheet .fclist .ovrow')].map(r=>[r.querySelector('b').textContent,r.querySelector('.small').textContent.trim()])")
+        for vp in VIEWPORTS:
+            tg = f"{vp[0]}x{vp[1]}"
+            self.boot(vp, dict(base, sessions=[self.mk(P, today, 1, done=False, tick=part)]))
+            self.click(".bar [data-a=next]"); self.sleep(0.3)
+            want = [[nm(main[1]), "not started"], [nm(main[2]), f"1 of {n2} sets"]]
+            got = rows()
+            if got != want:
+                probs.append(f"{tg}: sheet rows {got} != {want}")
+            t = self.ev("document.querySelector('.sheet').innerText")
+            for s in ("Almost there", "These still have sets left:", "Go back and finish them", "Finish anyway"):
+                if s not in t:
+                    probs.append(f"{tg}: sheet missing {s!r}")
+            m = self.fitm()
+            if m["sh"] > m["ih"] or m["bottom"] > m["ih"] + 0.5:
+                probs.append(f"{tg}: finish sheet does not fit")
+            if self.snap()["fin"]:
+                probs.append(f"{tg}: went to finish screen behind the sheet")
+            # tap a row -> lands on that exercise
+            self.click(".sheet .fclist .ovrow", nm(main[2])); self.settle()
+            if self.snap()["name"] != nm(main[2]) or self.has(".sheet"):
+                probs.append(f"{tg}: row tap landed on {self.snap()['name']!r}")
+            # primary -> first incomplete
+            self.boot(vp, dict(base, sessions=[self.mk(P, today, 1, done=False, tick=part)]))
+            self.click(".bar [data-a=next]"); self.sleep(0.3); self.click(".sheet [data-a=gofirst]"); self.settle()
+            if self.snap()["name"] != nm(main[1]):
+                probs.append(f"{tg}: 'Go back and finish them' landed on {self.snap()['name']!r}")
+            # Finish anyway -> finish screen, logs kept; Back works
+            self.boot(vp, dict(base, sessions=[self.mk(P, today, 1, done=False, tick=part)]))
+            before = json.dumps(self.state()["sessions"][0]["log"], sort_keys=True)
+            self.click(".bar [data-a=next]"); self.sleep(0.3); self.click(".sheet [data-a=finishanyway]"); self.settle()
+            st = self.state()["sessions"][0]
+            if not self.snap()["fin"] or json.dumps(st["log"], sort_keys=True) != before or st["done"]:
+                probs.append(f"{tg}: Finish anyway wrong (fin={self.snap()['fin']} logs kept={json.dumps(st['log'], sort_keys=True) == before})")
+            self.click("[data-a=back]"); self.settle()
+            if self.snap()["fin"] or not self.snap()["name"]:
+                probs.append(f"{tg}: Back from the finish screen broke")
+            # overview marks incomplete
+            self.boot(vp, dict(base, sessions=[self.mk(P, today, 1, done=False, tick=part)]))
+            self.click("[data-a=sheet][data-k=overview]"); self.sleep(0.3)
+            inc = self.ev("document.querySelectorAll('.sheet .ovrow.inc').length")
+            if inc != 2:
+                probs.append(f"{tg}: overview marks {inc} incomplete (want 2)")
+            self.close_sheet()
+            # complete workout, and one using Skip: straight to finish screen, no sheet
+            for label, S1 in (("complete", self.mk(P, today, 1, done=False)),
+                              ("using Skip", self.mk(P, today, 1, done=False, tick={main[1]: 0, main[2]: 1}, skipped=(main[1], main[2])))):
+                self.boot(vp, dict(base, sessions=[S1]))
+                self.click(".bar [data-a=next]"); self.sleep(0.3)
+                if self.has(".sheet") or not self.snap()["fin"]:
+                    probs.append(f"{tg}: {label} workout showed a sheet / no finish screen")
+            out.append(f"{tg}: exactly the 2 incomplete rows with counts, row tap + Go back land on the right exercise, Finish anyway keeps logs, complete/Skip show no sheet")
+        return not probs, probs[:10] or out
+
+    # ---------- 16 body check-in chart ----------
+    def c_body(self):
+        P = self.prog(); probs, out = [], []
+        sess = [self.mk(P, "2026-11-20", 1, tick={})]
+        def B(n, waist):
+            return [dict({"d": f"2026-11-{20+i:02d}", "kg": 60 + i * 0.4}, **({"waist": 70 - i * 0.5} if waist else {})) for i in range(n)]
+        for vp in VIEWPORTS:
+            tg = f"{vp[0]}x{vp[1]}"
+            for n, waist in ((0, False), (1, False), (5, False), (5, True)):
+                self.boot(vp, {"sessions": sess, "start": "2026-11-20", "body": B(n, waist)})
+                self.click(".nav [data-a=go][data-k=progress]"); self.settle()
+                q = lambda js: self.ev(f"(()=>{{const b=document.querySelector('.bodychart');return {js}}})()")
+                txt = self.ev("document.body.innerText")
+                has = q("!!b")
+                if n == 0:
+                    if has or "Add another check-in" in txt:
+                        probs.append(f"{tg}: 0 entries should show nothing extra")
+                    continue
+                paths = q("b.querySelectorAll('svg path[stroke]').length"); pts = q("b.querySelectorAll('circle.pt').length")
+                chips = q("b.querySelectorAll('.bchips .chip').length"); best = q("/BEST/.test(b.innerText)")
+                add = "Add another check-in to see your line" in txt
+                if n == 1 and (paths != 0 or pts != 1 or not add):
+                    probs.append(f"{tg}: 1 entry: line={paths} points={pts} hint={add}")
+                if n == 5 and (paths != 1 or pts != 5 or add or best):
+                    probs.append(f"{tg}: 5 entries: line={paths} points={pts} hint={add} BEST={best}")
+                if n == 5 and bool(chips) != waist:
+                    probs.append(f"{tg}: toggle chips={chips} with waist={waist}")
+                self.click(".bodychart g[data-a=bpt]"); self.sleep(0.2)
+                tip = q("[...b.querySelectorAll('svg text')].map(t=>t.textContent).find(t=>/ · /.test(t))||''")
+                if "kg" not in tip or "cm" in tip:
+                    probs.append(f"{tg}: n={n} waist={waist} tooltip {tip!r} should be kg")
+                if waist and n == 5:
+                    self.click(".bodychart .chip", "Waist"); self.sleep(0.2)
+                    self.click(".bodychart g[data-a=bpt]"); self.sleep(0.2)
+                    tip = q("[...b.querySelectorAll('svg text')].map(t=>t.textContent).find(t=>/ · /.test(t))||''")
+                    paths = q("b.querySelectorAll('svg path[stroke]').length")
+                    if "cm" not in tip or "kg" in tip or paths != 1:
+                        probs.append(f"{tg}: waist toggle tooltip {tip!r}, lines={paths}")
+                out.append(f"{tg} n={n}{'+waist' if waist else ''}: line={paths} points={pts}")
+        return not probs, probs[:10] or ["0 entries: nothing extra; 1: single point + hint; 5: one line, 5 points, tap shows kg tooltip; waist toggle switches to cm, one line at a time, no BEST label"]
+
+    # ---------- 17 Aim for / Last time boxes hug content and never re-wrap ----------
+    def c_aim(self):
+        P = self.prog(); probs, n = [], 0
+        JS_T = r"""(()=>{const b=[...document.querySelectorAll('.target>div')];return b.map(x=>{const r=x.getBoundingClientRect(),k=x.lastElementChild.getBoundingClientRect();
+          const ls=[...x.querySelectorAll('.tv,.ts')];return {h:r.height,gap:r.bottom-k.bottom,wrap:ls.some(l=>l.getBoundingClientRect().height>26),cut:ls.some(l=>l.scrollWidth>l.clientWidth),mh:getComputedStyle(x).minHeight}})})()"""
+        heights = []
+        for vp, ns, days in ((VIEWPORTS[0], (0, 4), (1, 2, 3)), (VIEWPORTS[1], (4,), (2,))):
+            for ns_ in ns:
+                for day in days:
+                    self.set_viewport(*vp); self.fresh(ns_); self.start_day(day)
+                    d = P["days"][str(day)]
+                    for i, eid in enumerate(P["warmup"] + d["main"] + P["finisher"]):
+                        self.settle()
+                        if self.has(".target"):
+                            b = self.ev(JS_T); n += 1; tag = f"{vp[0]}x{vp[1]} n={ns_} day{day} {eid}"
+                            if len({round(x['h'], 1) for x in b}) > 1:
+                                probs.append(f"{tag}: box heights differ {[x['h'] for x in b]}")
+                            if any(x["gap"] > 12.01 for x in b):
+                                probs.append(f"{tag}: gap under text {[round(x['gap'],1) for x in b]} > 12px")
+                            if any(x["wrap"] or x["cut"] for x in b):
+                                probs.append(f"{tag}: text wraps or is cut off")
+                            if any(x["mh"] not in ("0px", "auto", "normal") for x in b):
+                                probs.append(f"{tag}: still has min-height {b[0]['mh']}")
+                            heights.append((round(b[0]['h']), round(b[0]['gap'], 1)))
+                        self.click(".bar [data-a=next]", wait=False); self.sleep(0.05)
+        hs = sorted({h for h, _ in heights}); gp = max(g for _, g in heights)
+        return not probs, probs[:10] or [f"{n} Aim-for/Last-time rows: boxes equal height {hs}px, max gap under text {gp}px (<=12), single-line, no min-height"]
+
+    # ---------- 18 swim details sheet ----------
+    def c_swim(self):
+        P = self.prog(); probs, out = [], []
+        D = lambda d: f"2026-12-{d:02d}"
+        base = {"start": "2026-12-07", "sessions": [self.mk(P, D(7), 1, tick={})], "swims": [D(8)]}  # old-format string swim
+        jstate = lambda: self.state()
+        self.freeze(2026, 12, 9)
+        try:
+            for vp in VIEWPORTS:
+                tg = f"{vp[0]}x{vp[1]}"
+                self.boot(vp, base)
+                if not self.ev("[...document.querySelectorAll('.strip .dot')][1].classList.contains('swim')"):
+                    probs.append(f"{tg}: old-format string swim does not render in the strip")
+                self.click("[data-a=swim]"); self.sleep(0.3)
+                st = jstate()
+                t = self.ev("document.querySelector('.sheet h2').textContent")
+                if D(9) not in st["swims"] or "Nice swim" not in t or st.get("swimInfo"):
+                    probs.append(f"{tg}: swim not logged on tap / title {t!r} / info {st.get('swimInfo')}")
+                m = self.fitm()
+                if m["sh"] > m["ih"] or m["top"] < 0 or m["bottom"] > m["ih"] + 0.5:
+                    probs.append(f"{tg}: swim sheet does not fit {m}")
+                self.click(".sheet [data-a=closesheet]", "Just log it"); self.sleep(0.2)
+                if D(9) not in jstate()["swims"] or self.has(".sheet"):
+                    probs.append(f"{tg}: 'Just log it' lost the swim")
+                self.click(".nav [data-a=go][data-k=progress]"); self.settle()
+                if "🏊 2" not in self.ev("document.querySelector('.wk').innerText"):
+                    probs.append(f"{tg}: Progress swim count not 2: {self.ev('document.querySelector(\".wk\").innerText')!r}")
+                if self.has(".swl"):
+                    probs.append(f"{tg}: swim line shown without details")
+                self.click(".nav [data-a=go][data-k=home]"); self.settle()
+                # edit with details
+                self.click("[data-a=swim]"); self.sleep(0.3)
+                if "Swim details" not in self.ev("document.querySelector('.sheet h2').textContent") or not self.has(".sheet [data-a=swremove]"):
+                    probs.append(f"{tg}: edit sheet title/remove missing")
+                for _ in range(3):
+                    self.click(".sheet [data-a=swstep][data-f=min][data-d=\"1\"]", wait=False); self.sleep(0.08)
+                for _ in range(2):
+                    self.click(".sheet [data-a=swstep][data-f=m][data-d=\"1\"]", wait=False); self.sleep(0.08)
+                self.click(".sheet [data-a=swfeel][data-k=good]"); self.sleep(0.1)
+                self.click(".sheet input[data-a=swnote]"); self.page.call("Input.insertText", text="easy lap"); self.sleep(0.1)
+                self.click(".sheet [data-a=swsave]"); self.sleep(0.3)
+                want = {"min": 15, "m": 50, "feel": "good", "note": "easy lap"}
+                if (jstate().get("swimInfo") or {}).get(D(9)) != want:
+                    probs.append(f"{tg}: saved details {(jstate().get('swimInfo') or {}).get(D(9))} != {want}")
+                self.page.reload(); self.sleep(0.3); self.settle()
+                if (jstate().get("swimInfo") or {}).get(D(9)) != want:
+                    probs.append(f"{tg}: details did not persist")
+                self.click(".nav [data-a=go][data-k=progress]"); self.settle()
+                line = self.ev("(document.querySelector('.swl')||{}).textContent||''")
+                if not all(x in line for x in ("15 min", "50 m", "good")):
+                    probs.append(f"{tg}: Progress swim line {line!r}")
+                self.click(".nav [data-a=go][data-k=home]"); self.settle()
+                # re-open prefilled from the strip day, then remove
+                self.click(".strip .dot.swim.today"); self.sleep(0.3)
+                pre = self.ev("(()=>{const q=s=>document.querySelector('.sheet '+s);return [q('[data-f=min][data-a=swtype]').value,q('[data-f=m][data-a=swtype]').value,q('.opt.on')&&q('.opt.on').dataset.k,q('[data-a=swnote]').value]})()")
+                if pre != ["15", "50", "good", "easy lap"]:
+                    probs.append(f"{tg}: not pre-filled {pre}")
+                self.click(".sheet [data-a=swremove]"); self.sleep(0.3)
+                st = jstate()
+                if D(9) in st["swims"] or (st.get("swimInfo") or {}).get(D(9)) or not self.ev("![...document.querySelectorAll('.strip .dot')][2].classList.contains('swim')"):
+                    probs.append(f"{tg}: remove did not clear the swim")
+                if D(8) not in st["swims"]:
+                    probs.append(f"{tg}: remove touched another day")
+                out.append(f"{tg}: no-details swim counted, details saved + persist + shown in Progress, edit pre-filled, remove works, sheet fits")
+            # sanitizer: hostile / oversized details are capped and escaped
+            hostile = dict(base, swimInfo={D(8): {"min": 1e9, "m": -5, "feel": "<img src=x>", "note": "<b>x</b>" * 60}, "nope": {"min": 5}, D(10): {"min": 9}})
+            self.boot(VIEWPORTS[1], hostile)
+            self.click(".nav [data-a=go][data-k=progress]"); self.settle()
+            html = self.ev("(document.querySelector('.swl')||{innerHTML:''}).innerHTML")
+            if "600 min" not in html or "<b>" in html or "<img" in html or "&lt;b&gt;" not in html:
+                probs.append(f"hostile swim details not capped/escaped: {html[:160]!r}")
+        finally:
+            self.unfreeze()
+        return not probs, probs[:10] or out + ["hostile details capped (600 min) and escaped; info for non-swim dates dropped"]
 
     def run(self):
         walks = []
@@ -525,7 +1062,15 @@ class Suite:
                 probs.append("FILES list not found in sw.js")
             return not probs, probs or ["sw.js parses; every FILES entry is served"]
         self.check("9 service worker parses; cached files exist", swc)
-        self.check("10 Find it photos: assets, credits, button on every exercise, image loads, fits", self.c_find)
+        self.check("10 Example photos: assets, button on every exercise, image loads, fits; credits moved to README", self.c_find)
+        self.check("11 week strip: 7 equal columns, identical circles in 6 states (measured)", self.c_strip)
+        self.check("12 Choose my 3 days: 3 of 7, saves, persists, strip follows, bad plans fall back", self.c_plan)
+        self.check("13 next workout by rotation; off-plan 'Feel like training today'; hero copy", self.c_nextday)
+        self.check("14 no page scroll on any non-Progress screen/sheet (360x640, 390x844, 412x915)", self.c_noscroll)
+        self.check("15 finish confirmation: Almost there sheet, rows, jump, Finish anyway", self.c_finish)
+        self.check("16 body check-in chart with 0, 1 and 5 entries (+ waist toggle)", self.c_body)
+        self.check("17 Aim-for / Last-time boxes: equal, hug content, never wrap", self.c_aim)
+        self.check("18 swim details sheet: optional, persists, shown in Progress, edit/remove, old swims", self.c_swim)
 
 
 def find_browser(explicit):
@@ -553,6 +1098,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", help="test an already-running server instead of serving the repo")
     ap.add_argument("--browser")
+    ap.add_argument("--only", help="comma list of check numbers, e.g. 11,12 (debug only; the gate runs everything)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     chrome = find_browser(a.browser)
@@ -593,6 +1139,7 @@ def main():
         t0 = time.time()
         s = Suite(base, chrome, a.verbose)
         s.chrome_port = cport
+        s.only = set(a.only.split(",")) if a.only else None
         s.start_page()
         s.run()
         bad = [r for r in s.results if not r[1]]

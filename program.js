@@ -47,9 +47,9 @@ window.PROGRAM = {
   warmup: ["bike", "wristup", "wristdown"],
   finisher: ["wristext", "wristflex", "rotation", "thumbup"],
   days: {
-    1: {weekday: 1, name: "Legs and upper back", main: ["legpress", "row", "legcurl", "bridge", "deadbug"]},
-    2: {weekday: 3, name: "Hips, lats and chest", main: ["boxsquat", "pulldown", "chestpress", "abduction", "sideplank", "curlup"]},
-    3: {weekday: 5, name: "Glutes, rear shoulders and core", main: ["hipthrust", "revpec", "legext", "cablerow", "adduction", "deadbug"]}
+    1: {name: "Legs and upper back", main: ["legpress", "row", "legcurl", "bridge", "deadbug"]},
+    2: {name: "Hips, lats and chest", main: ["boxsquat", "pulldown", "chestpress", "abduction", "sideplank", "curlup"]},
+    3: {name: "Glutes, rear shoulders and core", main: ["hipthrust", "revpec", "legext", "cablerow", "adduction", "deadbug"]}
   },
   swimDays: [2, 4, 6]
 };

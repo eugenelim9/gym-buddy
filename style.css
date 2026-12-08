@@ -322,7 +322,7 @@ h1,.big{-webkit-text-stroke:5px #F277B0;text-shadow:0 3px 0 rgba(242,119,176,.24
 .pill{max-width:100%;min-height:34px;padding:4px 12px;border-radius:99px;background:#EEF7FF;color:#2A5C8C;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
 .pill b{font-weight:800}
 .pill::after{content:"";position:absolute;inset:-5px 0}
-.plan{margin-top:16px;border-top:2px dashed var(--line);padding-top:12px}
+.planbox{margin-top:16px;border-top:2px dashed var(--line);padding-top:12px}
 .planh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}
 .prow,.ovrow{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 2px;text-align:left;border-bottom:1px solid var(--line)}
 .prow:last-of-type{border-bottom:0}
@@ -370,8 +370,6 @@ h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
 @supports not (aspect-ratio:1){.video{height:56vw;max-height:290px}}
 
 /* the "Aim for / Last time" boxes keep a fixed height so a kg change that re-wraps the text can never move the set rows below */
-.target{align-items:flex-start;min-height:81px}
-.target>div{min-height:81px;overflow:hidden}
 
 @media (max-height:800px){.bar .btn.prev{flex-basis:48px;width:48px;height:48px;min-height:48px;font-size:30px}}
 
@@ -379,3 +377,55 @@ h1,.big{-webkit-text-stroke:0!important;paint-order:normal!important;color:#fff;
 .sheet .small a{color:#C7385A;text-underline-offset:3px;overflow-wrap:anywhere}
 .exbtns{gap:6px;min-width:0}.exhead .vbtn{white-space:nowrap}
 @media (max-width:420px){.exhead .hw{display:none}.exhead .vbtn{padding:0 9px;font-size:14px}.exhead{gap:6px}}
+
+/* ===== week strip: 7 equal columns, identical fixed circles; the today ring is a box-shadow so nothing moves ===== */
+.strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:12px}
+.dayc{display:flex;flex-direction:column;align-items:center;font-size:12px;line-height:16px}
+.dot{box-sizing:border-box;flex:none;width:34px;height:34px;margin:6px 0 0;padding:0;border:2px solid transparent;border-radius:50%;display:grid;place-items:center;font-size:15px;line-height:1;text-align:center}
+.dot.today{outline:0;box-shadow:0 0 0 3px #FF86BA}
+.dot.plan{border-style:dashed;border-color:#D9CFC3;background:transparent}
+.cardh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.cardh .link{white-space:nowrap}
+
+/* pick my 3 days */
+.chd{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:16px 0 8px}
+.chd-b{min-height:52px;border-radius:16px;background:#FFF1F7;font-weight:800;font-size:17px;border:2px solid transparent}
+.chd-b.on{background:#FF79B6;color:#fff}
+
+/* long lists scroll inside their own box, never the page */
+.plist,.bests{overflow-y:auto;overscroll-behavior:contain}
+.fclist{max-height:34vh;overflow-y:auto;overscroll-behavior:contain}
+.ovrow.inc i{background:#FFF4C2;color:#7A5200}
+@media (max-height:800px){.foot{margin-top:14px}}
+
+/* Aim for / Last time: two fixed lines per box, never wrapping, boxes hug their content */
+.target{display:flex;gap:10px;margin:14px 0 4px;align-items:stretch}
+.target>div{flex:1;min-width:0;padding:8px 12px}
+.tv,.ts{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.tv{font-size:17px;font-weight:700;line-height:1.25}
+.ts{font-size:13px;line-height:1.25;color:var(--mute)}
+.bodychart .chips{margin-bottom:0}
+
+/* swim details sheet */
+.swg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.swg .step{margin-top:4px}
+.swf{margin:12px 0 4px}.swf .opt{min-height:52px;font-size:15px}
+.swn{margin-top:8px}
+.swl{margin-top:8px;padding:6px 10px;border-radius:12px;background:#EEF7FF;color:#2A5C8C;font-weight:600}
+
+/* short phones: Home gives up its small print so the whole screen fits without a page scroll */
+@media (max-height:900px){
+ body[data-view=home] .stripnote,body[data-view=home] .plannote{display:none}
+ body[data-view=home] .card{padding:10px 14px;margin:6px 0}
+ body[data-view=home] .planbox{margin-top:10px;padding-top:8px}
+ body[data-view=home] .btn{min-height:46px}
+ body[data-view=home] .hero{padding-top:6px}
+ .foot{margin-top:8px}
+}
+@media (max-height:700px){
+ body[data-view=finish] .card{padding:10px 14px;margin:6px 0}
+ body[data-view=finish] .big{font-size:44px}
+ body[data-view=finish] .opts{margin:6px 0}body[data-view=finish] .opt{min-height:48px}
+ .fin{padding-top:8px}.fin .photo{width:min(24vw,84px)}
+}
+@media (max-width:420px){.exhead .vbtn{padding:0 8px;font-size:13px}.exbtns{gap:4px}.exhead{gap:4px}.exhead .tag{padding:4px 8px;font-size:11px}}

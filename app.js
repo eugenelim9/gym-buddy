@@ -10,6 +10,7 @@ const esc = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&a
 const isNum = x => typeof x === 'number' && isFinite(x), isDate = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
 const isEx = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(P.ex, id);
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+const FEELS = ['easy', 'good', 'tough'], FEELT = { easy: '😌 Easy', good: '🙂 Good', tough: '😤 Tough' };
 function cleanSession(x) {
   if (!isObj(x) || !isNum(x.id) || !isDate(x.date) || !(x.day === 1 || x.day === 2 || x.day === 3)) return null;
   const o = { id: x.id, date: x.date, day: x.day, done: x.done === true, pos: isNum(x.pos) && x.pos >= 0 ? Math.floor(x.pos) : 0, log: {}, swaps: {} };
@@ -28,14 +29,34 @@ function cleanSnap(r) {
   if (!isObj(r) || !Array.isArray(r.sessions)) return null;
   const o = { start: isDate(r.start) ? r.start : null, sessions: r.sessions.map(cleanSession).filter(Boolean), swims: (Array.isArray(r.swims) ? r.swims : []).filter(isDate), seen: r.seen === true };
   if (isNum(r.t)) o.t = r.t;
+  const pl = cleanPlan(r.plan); if (pl) o.plan = pl;
+  // optional swim details live beside S.swims (which stays a plain list of date strings, so old data and old clients keep working)
+  if (isObj(r.swimInfo)) {
+    const sw = {};
+    for (const d of Object.keys(r.swimInfo)) {
+      const x = r.swimInfo[d]; if (!isDate(d) || !o.swims.includes(d) || !isObj(x)) continue;
+      const y = {};
+      if (isNum(x.min) && x.min > 0) y.min = Math.min(600, Math.round(x.min));
+      if (isNum(x.m) && x.m > 0) y.m = Math.min(10000, Math.round(x.m));
+      if (FEELS.includes(x.feel)) y.feel = x.feel;
+      if (typeof x.note === 'string' && x.note.trim()) y.note = x.note.trim().slice(0, 120);
+      if (Object.keys(y).length) sw[d] = y;
+    }
+    if (Object.keys(sw).length) o.swimInfo = sw;
+  }
   if (isObj(r.notes)) { o.notes = {}; for (const id of Object.keys(r.notes)) if (isEx(id) && typeof r.notes[id] === 'string') o.notes[id] = r.notes[id].slice(0, 200); }
   if (Array.isArray(r.body)) o.body = r.body.filter(b => isObj(b) && isDate(b.d) && isNum(b.kg) && (b.waist === undefined || isNum(b.waist))).map(b => b.waist === undefined ? { d: b.d, kg: b.kg } : { d: b.d, kg: b.kg, waist: b.waist });
   return o;
 }
+const DEF_PLAN = [1, 3, 5];
+// plan = the 3 weekdays (0=Sun..6=Sat) she likes to train; anything else falls back to Mon/Wed/Fri
+const cleanPlan = x => Array.isArray(x) && x.length === 3 && x.every(n => Number.isInteger(n) && n >= 0 && n <= 6) && new Set(x).size === 3 ? x.slice().sort((a, b) => a - b) : null;
+const withPlan = r => { if (r && !r.plan) r.plan = DEF_PLAN.slice(); return r; };
+const plan = () => cleanPlan(S.plan) || DEF_PLAN;
 let S = load();
 function load() {
   const raw = localStorage.getItem(KEY);
-  try { const s = cleanSnap(JSON.parse(raw)); if (s) return s; } catch (e) {}
+  try { const s = cleanSnap(JSON.parse(raw)); if (s) return withPlan(s); } catch (e) {}
   // Never silently overwrite data we could not read: park it under a side key first so it can be recovered.
   if (raw) try {
     const pre = KEY + '.unreadable-', ks = [];
@@ -46,7 +67,7 @@ function load() {
       while (ks.length > 3) localStorage.removeItem(ks.shift());
     }
   } catch (e) {}
-  return { start: null, sessions: [], swims: [], seen: false };
+  return { start: null, sessions: [], swims: [], seen: false, plan: DEF_PLAN.slice() };
 }
 function save() { S.t = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save. Is storage full?'); } if (AUTH) { dirty = true; clearTimeout(pushT); pushT = setTimeout(push, 1500); } }
 
@@ -91,6 +112,9 @@ async function pull() {
       // keep local-only fields an older client's snapshot doesn't carry
       if (S.notes) { const m = Object.assign({}, S.notes); for (const id of Object.keys(r.notes || {})) if (r.notes[id]) m[id] = r.notes[id]; if (Object.keys(m).length) r.notes = m; }
       if (S.body && S.body.length && !(r.body && r.body.length)) r.body = S.body;
+      if (!r.plan && S.plan) r.plan = S.plan; // an older client's snapshot has no plan: keep hers
+      if (S.swimInfo) { const m = Object.assign({}, S.swimInfo, r.swimInfo || {}); for (const d of Object.keys(m)) if (!r.swims.includes(d)) delete m[d]; if (Object.keys(m).length) r.swimInfo = m; }
+      withPlan(r);
       S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
     else if (!r || (S.t || 0) > (r.t || 0)) { dirty = true; push(); }
   } catch (e) {}
@@ -140,6 +164,17 @@ const todayStr = () => ymd(new Date());
 const weekNo = () => S.start ? Math.round((monday(new Date()) - monday(parse(S.start))) / 6048e5) + 1 : 1;
 const done = () => S.sessions.filter(s => s.done).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
 const active = () => S.sessions.find(s => !s.done);
+const swimLine = d => { const i = (S.swimInfo || {})[d]; if (!i) return ''; return [i.min ? i.min + ' min' : '', i.m ? i.m + ' m' : '', i.feel || '', i.note ? '“' + i.note + '”' : ''].filter(Boolean).map(esc).join(' · '); };
+function openSwim(d, had) {
+  const i = (S.swimInfo || {})[d] || {};
+  ui.swimDay = d; ui.swimEdit = !!had; ui.sw = { min: i.min || '', m: i.m || '', feel: i.feel || '', note: i.note || '' }; ui.sheet = 'swim';
+}
+// the next workout in the rotation (Day 1 -> 2 -> 3 -> 1): first of 1..3 not done this week, else the day after her latest session
+function nextDay() {
+  const m0 = monday(new Date()), D = done(), mine = new Set(D.filter(x => parse(x.date) >= m0).map(x => x.day));
+  const f = [1, 2, 3].find(d => !mine.has(d)); if (f) return f;
+  return D.length ? (D[D.length - 1].day % 3) + 1 : 1;
+}
 const E = id => P.ex[id];
 const setsFor = id => { const e = E(id), w = weekNo(); return w <= 2 ? e.sets12 : (w >= 7 && e.sets7) ? e.sets7 : e.sets3; };
 const holdProgress = () => { const d = done().slice(-2); return d.length === 2 && d.every(s => s.pain === 'bad'); };
@@ -223,11 +258,12 @@ function render() {
   const sk = ui.sheet ? ui.sheet + ':' + (ui.sheet === 'how' ? ui.how : ui.sheet === 'day' ? ui.day : '') : '';
   const sheetNew = sk !== ui.sk; ui.sk = sk;
   const sb = document.querySelector('.sheet>div'), sTop = sb && !sheetNew ? sb.scrollTop : 0;
-  const y = scrollY;
+  const y = scrollY, pl0 = document.querySelector('.plist,.bests'), plTop = pl0 ? pl0.scrollTop : 0;
   $app.classList.toggle('still', still);
   document.body.dataset.view = ui.view;
   $app.innerHTML = h + (ui.sheet ? vSheet(sheetNew) : '') + vRest();
   if (sTop) document.querySelector('.sheet>div').scrollTop = sTop;
+  const pl1 = document.querySelector('.plist,.bests'); if (pl1 && still) { if (ui.plMax) pl1.style.maxHeight = ui.plMax + 'px'; pl1.scrollTop = plTop; }
   // Only re-fit when the screen itself changed. A +/- tap keeps the existing zoom and scroll, so nothing jumps.
   if (still) { if (scrollY !== y) scrollTo(0, y); } else fit();
   ui.pop = null; ui.chartNew = false;
@@ -236,16 +272,22 @@ function render() {
 
 /* Fit each workout screen to the phone's height (shrinks gently, never below 78%) */
 function fit() {
-  // Workout screens shrink to fit; home and progress are lists, so they scroll at full size instead of shrinking
-  const scroller = ui.view === 'progress' || ui.view === 'home' || ui.video;
-  $app.style.zoom = 1; $app.style.paddingBottom = '';
+  // Every screen except Progress fits the phone with no page scroll: workout screens shrink gently (never below 78%),
+  // and on Home the plan list keeps its own scroll box, so only that list scrolls, never the page.
+  const scroller = ui.view === 'progress' || ui.video;
+  $app.style.zoom = 1; $app.style.paddingBottom = ''; ui.plMax = 0;
+  const pl = document.querySelector('.plist,.bests'); if (pl) pl.style.maxHeight = '';
   if (scroller) return;
-  const bar = document.querySelector('.bar'), bh = bar ? bar.offsetHeight : 0;
+  const bar = document.querySelector('.bar'), bh = bar ? bar.offsetHeight : 0, root = document.documentElement;
   $app.style.paddingBottom = bh + 8 + 'px';
+  const squeeze = (minH, z) => { for (let i = 0; i < 6 && pl; i++) { const over = root.scrollHeight - innerHeight; if (over <= 0) break; ui.plMax = Math.max(minH, pl.offsetHeight - over / z - 1); pl.style.maxHeight = ui.plMax + 'px'; } };
+  // measure with the plan list at a comfortable minimum (about 3 rows), shrink the page only as far as needed, then give the list whatever room is left
+  const LMIN = 150;
+  if (pl) pl.style.maxHeight = Math.min(LMIN, pl.scrollHeight) + 'px';
   const need = $app.scrollHeight, have = innerHeight;
-  if (need <= have) return;
-  const z = Math.max(0.78, (have - 10) / need);
-  $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px';
+  let z = 1;
+  if (need > have) { z = Math.max(0.78, (have - 10) / need); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; }
+  if (pl) { pl.style.maxHeight = ''; ui.plMax = 0; squeeze(56, z); }
 }
 let fitW = innerWidth;
 // The on-screen keyboard shrinks the viewport. Re-fitting then would zoom the whole screen while she types, so only refit on real size changes.
@@ -271,47 +313,47 @@ function weekStrip() {
   let h = '<div class="strip">';
   for (let i = 0; i < 7; i++) {
     const d = new Date(m); d.setDate(m.getDate() + i); const k = ymd(d), wd = d.getDay();
-    const isGym = gym.has(k), isSw = sw.has(k), planned = Object.values(P.days).some(x => x.weekday === wd);
+    const isGym = gym.has(k), isSw = sw.has(k), planned = plan().includes(wd);
     // a gym day opens what she did that day; any other past day toggles a forgotten swim
-    const tap = isGym ? `data-a="day" data-k="${esc(k)}" aria-label="See ${DAYN[wd]}'s workout"` : k <= t ? `data-a="swimday" data-k="${esc(k)}" aria-label="${isSw ? 'Undo swim' : 'Log a swim'} on ${DAYN[wd]}"` : '';
+    const tap = isGym ? `data-a="day" data-k="${esc(k)}" aria-label="See ${DAYN[wd]}'s workout"` : k <= t ? `data-a="swimday" data-k="${esc(k)}" aria-label="${isSw ? 'Swim details' : 'Log a swim'} on ${DAYN[wd]}"` : '';
     h += `<div class="dayc">${DL[wd]}<div ${tap} class="dot ${isGym ? 'gym' : isSw ? 'swim' : planned ? 'plan' : ''} ${k === t ? 'today' : ''}" ${tap ? 'role="button"' : ''}>${isGym ? '✓' : isSw ? '🏊' : ''}</div></div>`;
   }
   return h + '</div>';
 }
 function vHome() {
   const sess = active(), wd = new Date().getDay();
-  const dayNum = Object.keys(P.days).find(k => P.days[k].weekday === wd);
-  const isSwim = P.swimDays.includes(wd), swam = S.swims.includes(todayStr());
+  const planned = plan().includes(wd), nd = nextDay();
+  const isSwim = P.swimDays.includes(wd) && !planned, swam = S.swims.includes(todayStr());
   const did = done().some(s => s.date === todayStr());
   const hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
   const wkDone = done().filter(x => parse(x.date) >= monday(new Date())).length, C = 2 * Math.PI * 30;
-  let h = `<div class="fade"><div class="hero">${avatar()}<div style="flex:1"><div class="mute">${greet}</div><h1 style="margin-top:2px">${DAYN[wd]}, week ${weekNo()}</h1><div class="mute small">${weekNo() <= 2 ? '2 sets of everything. Keep it easy.' : 'Steady wins.'}</div></div><div class="wring"><svg viewBox="0 0 70 70"><circle cx="35" cy="35" r="30" class="bg"/><circle cx="35" cy="35" r="30" class="fg" style="stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${(C * (1 - Math.min(1, wkDone / 3))).toFixed(1)}"/></svg><b>${wkDone}<small>/3</small></b></div></div>`;
+  let h = `<div class="fade"><div class="hero">${avatar()}<div style="flex:1"><div class="mute">${greet}</div><h1 style="margin-top:2px">${DAYN[wd]}, week ${weekNo()}</h1><div class="mute small">${weekNo() <= 2 ? '2 sets of everything<br>Keep it easy' : 'Steady wins'}</div></div><div class="wring"><svg viewBox="0 0 70 70"><circle cx="35" cy="35" r="30" class="bg"/><circle cx="35" cy="35" r="30" class="fg" style="stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${(C * (1 - Math.min(1, wkDone / 3))).toFixed(1)}"/></svg><b>${wkDone}<small>/3</small></b></div></div>`;
   if (holdProgress()) h += `<div class="safety">Your last two workouts left you sore. Repeat last time's weights today. No increases.</div>`;
   if (sess) {
     const d = P.days[sess.day];
-    h += `<div class="card"><span class="tag">In progress</span><h2 style="margin-top:10px">Day ${Number(sess.day)} · ${esc(d.name)}</h2><div class="mute small">Pick up where you left off.</div><div style="height:14px"></div><button class="btn" data-a="cont">Keep going 💗</button><div class="foot" style="margin-top:12px"><button class="link small" data-a="discard">Discard this workout</button></div></div>`;
-  } else if (dayNum && !did) {
-    const d = P.days[dayNum];
+    h += `<div class="card"><span class="tag">In progress</span><h2 style="margin-top:10px">Day ${Number(sess.day)} · ${esc(d.name)}</h2><div class="mute small">Pick up where you left off</div><div style="height:14px"></div><button class="btn" data-a="cont">Keep going 💗</button><div class="foot" style="margin-top:12px"><button class="link small" data-a="discard">Discard this workout</button></div></div>`;
+  } else if (planned && !did) {
+    const dayNum = nd, d = P.days[dayNum];
     h += `<div class="card"><span class="tag">Today · Day ${dayNum}</span><h2 style="margin-top:10px">${d.name}</h2><div class="mute small">About 50 minutes. Rest 60 to 90 seconds between sets.</div><div style="height:14px"></div><button class="btn" data-a="start" data-k="${esc(dayNum)}">Let's go 💗</button>${planList(dayNum)}</div>`;
   } else if (did) {
-    h += `<div class="card"><span class="tag" style="background:var(--sage-l);color:var(--sage)">Done</span><h2 style="margin-top:10px">Workout done. So proud of you 💗</h2><div class="mute small">Rest up. See you next time.</div></div>`;
+    h += `<div class="card"><span class="tag" style="background:var(--sage-l);color:var(--sage)">Done</span><h2 style="margin-top:10px">Workout done. So proud of you 💗</h2><div class="mute small">Rest up. See you next time</div></div>`;
   } else {
-    h += `<div class="card"><span class="tag">Rest day</span><h2 style="margin-top:10px">${isSwim ? 'Swim day' : 'Rest day'}</h2><div class="mute small">${isSwim ? 'Easy freestyle or backstroke.' : 'Nothing planned. Recover.'}</div></div>`;
+    h += `<div class="card"><span class="tag">Rest day</span><h2 style="margin-top:10px">${isSwim ? 'Swim day' : 'Rest day'}</h2><div class="mute small">${isSwim ? 'Easy freestyle or backstroke' : 'Nothing planned. Recover'}</div><div style="height:12px"></div><button class="btn ghost sm" data-a="start" data-k="${esc(nd)}">Feel like training today? Do Day ${Number(nd)} 💗</button></div>`;
   }
-  h += `<button class="btn ${swam ? 'sage' : isSwim ? '' : 'ghost'}" data-a="swim">${swam ? '🏊 Swam today ✓ (tap to undo)' : '🏊 I swam today'}</button>`;
-  h += `<div class="card"><b>This week 🗓️</b>${weekStrip()}<div class="mute small" style="margin-top:10px">Tap a ✓ to see that workout. Missed logging a swim? Tap the day.</div></div>`;
+  h += `<button class="btn ${swam ? 'sage' : isSwim ? '' : 'ghost'}" data-a="swim">${swam ? '🏊 Swam today ✓ (tap for details)' : '🏊 I swam today'}</button>`;
+  h += `<div class="card"><div class="cardh"><b>This week 🗓️</b><button class="link small" data-a="sheet" data-k="plan">Choose my 3 days</button></div>${weekStrip()}<div class="mute small stripnote" style="margin-top:10px">Tap a ✓ to see that workout. Missed logging a swim? Tap the day.</div></div>`;
   if (!sess) h += `<div class="foot"><button class="link" data-a="sheet" data-k="pick">Pick a different workout</button></div>`;
   h += `</div>` + footer() + nav('home');
   return h;
 }
 /* preview of today's main moves, so she can learn them before she gets to the gym */
 function planList(day) {
-  return `<div class="plan"><div class="planh"><b>Today's plan</b><span class="small mute">Tap one to learn it</span></div>`
+  return `<div class="planbox"><div class="planh"><b>Today's plan</b><span class="small mute">Tap one to learn it</span></div><div class="plist">`
     + P.days[day].main.map(id => { const e = E(id); return `<button class="prow" data-a="how" data-k="${esc(id)}"><span class="pn">${e.name}<small>${kindOf(e, id)}</small></span><span class="ps">${planTxt(id)}</span><span class="pc" aria-hidden="true">›</span></button>`; }).join('')
-    + `<div class="small mute" style="margin-top:8px">Plus a bike and wrist warm-up first, and wrist moves at the end.</div></div>`;
+    + `</div><div class="small mute plannote" style="margin-top:8px">Plus a bike and wrist warm-up first, and wrist moves at the end.</div></div>`;
 }
 function footer() {
-  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">When to see a doctor</button> · <button class="link" data-a="sheet" data-k="notes">Safety notes</button> · <button class="link" data-a="sheet" data-k="backup">Backup</button> · <button class="link" data-a="sheet" data-k="credits">Photo credits</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">💌 Suggest a change</button></div></div>`;
+  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">When to see a doctor</button> · <button class="link" data-a="sheet" data-k="notes">Safety notes</button> · <button class="link" data-a="sheet" data-k="backup">Backup</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">💌 Suggest a change</button></div></div>`;
 }
 function nav(on) {
   return `<div class="bar"><div class="nav" style="width:100%"><button class="btn ghost sm ${on === 'home' ? 'on' : ''}" data-a="go" data-k="home">Today</button><button class="btn ghost sm ${on === 'progress' ? 'on' : ''}" data-a="go" data-k="progress">Progress</button></div></div>`;
@@ -324,14 +366,16 @@ function vExercise(sess) {
   const cues = (e.cue || '').split(' ').filter(Boolean).map(c => P.cues[c]).join(' ');
   const rng = rngOf(e), side = sideOf(e);
   const swapped = it.orig !== it.id, main = it.block === 'Main';
-  let target = '', lastTxt = '';
-  if (e.kind === 'timed') { target = e.mins ? e.mins + ' min' : `${n} × ${e.secs} s${side}`; }
-  else if (hasWeight(e)) { target = `${n} × ${rng} at ${fmt(L.sets[0].w)} kg`; lastTxt = last ? `${fmt(last[0].w)} kg × ${last.map(x => Number(x.r)).join(', ')}` : 'First time'; }
-  else { target = `${n} × ${rng}${side}`; lastTxt = last ? last.map(x => Number(x.r)).join(', ') + ' reps' : 'First time'; }
+  // two fixed lines per box (value, detail), never wrapping, so a kg/rep change can't re-flow the rows below
+  let aimA, aimB, lastA = '', lastB = '';
+  const repsTxt = last ? last.map(x => Number(x.r)).join(', ') : '';
+  if (e.kind === 'timed') { aimA = e.mins ? e.mins + ' min' : `${n} × ${e.secs} s`; aimB = e.mins ? 'easy' : (side.trim() || 'steady'); }
+  else if (hasWeight(e)) { aimA = `${fmt(L.sets[0].w)} kg`; aimB = `${n} × ${rng}`; lastA = last ? `${fmt(last[0].w)} kg` : 'First time'; lastB = last ? repsTxt + ' reps' : 'go easy'; }
+  else { aimA = `${n} × ${rng}`; aimB = side.trim() || 'reps'; lastA = last ? repsTxt : 'First time'; lastB = last ? 'reps' : 'go easy'; }
   let h = `<div class="fade"><div class="top"><button class="x" data-a="go" data-k="home" aria-label="Back to home">✕</button><div class="segs">${list.map((x, i) => `<div class="seg ${i === pos ? 'cur' : stat(sess, x.id) !== 'todo' ? 'done' : ''}"></div>`).join('')}</div><button class="ovb" data-a="sheet" data-k="overview" aria-label="See all exercises">☰ ${pos + 1}/${list.length}</button>${avatar('sm')}</div>`;
   h += `<div class="safety">Stop if your fingers tingle or pain goes over 3 out of 10.</div>`;
   const swapBtn = main ? `<button class="btn ghost sm vbtn" data-a="${swapped ? 'unswap' : 'sheet'}" data-k="swap" ${swapped ? `aria-label="Undo swap, back to ${esc(E(it.orig).name.toLowerCase())}"` : 'aria-label="Machine busy or missing? Swap this exercise"'}>${swapped ? '↩ Undo' : '⇄ Swap'}</button>` : '';
-  h += `<div class="exhead"><span class="tag">${swapped ? '⇄ Swapped' : it.block}</span><span class="exbtns">${swapBtn}<button class="btn ghost sm vbtn" data-a="sheet" data-k="find" aria-label="Find the machine: see a photo">📷 Find it</button>${it.id !== 'bike' ? `<button class="btn ghost sm vbtn" data-a="video">▶ ${ui.video ? 'Hide' : 'Watch<span class="hw"> how</span>'}</button>` : ''}</span></div><h1 class="exname">${e.name}</h1><div>${e.how}</div>`;
+  h += `<div class="exhead"><span class="tag">${swapped ? '⇄ Swapped' : it.block}</span><span class="exbtns">${swapBtn}<button class="btn ghost sm vbtn" data-a="sheet" data-k="find" aria-label="Show an example photo">📷 Example</button>${it.id !== 'bike' ? `<button class="btn ghost sm vbtn" data-a="video">▶ ${ui.video ? 'Hide' : 'Watch<span class="hw"> how</span>'}</button>` : ''}</span></div><h1 class="exname">${e.name}</h1><div>${e.how}</div>`;
   if (cues) h += `<div class="cue">${cues}</div>`;
   if (e.note) h += `<div class="cue">${e.note}</div>`;
   const note = (S.notes || {})[it.id];
@@ -341,7 +385,7 @@ function vExercise(sess) {
   if (skipped) {
     h += `<div class="card"><b>Skipped.</b> <span class="mute">That's fine. It's logged as skipped, not failed.</span><div style="height:12px"></div><button class="btn ghost sm" data-a="unskip">Undo skip</button></div>`;
   } else {
-    h += `<div class="target"><div><b>Aim for</b>${target}</div>${lastTxt ? `<div><b>Last time</b>${lastTxt}</div>` : ''}</div>`;
+    h += `<div class="target"><div><b>Aim for</b><span class="tv">${esc(aimA)}</span><span class="ts">${esc(aimB)}</span></div>${lastA ? `<div><b>Last time</b><span class="tv">${esc(lastA)}</span><span class="ts">${esc(lastB)}</span></div>` : ''}</div>`;
     if (!last && hasWeight(e)) h += `<div class="mute small">First time: pick a weight that feels easy. You should have 4+ reps left. Change it and the app remembers.</div>`;
     h += `<div class="sets">${L.sets.map((s, i) => setRow(e, s, i)).join('')}</div>`;
   }
@@ -366,6 +410,13 @@ function sessIds(sess) {
   const list = items(sess), ids = new Set(list.map(x => x.id));
   return list.concat(Object.keys(sess.log || {}).filter(id => !ids.has(id) && E(id) && okSets(sess, id).length).map(id => ({ id, orig: id, block: 'Extra' })));
 }
+/* an exercise is incomplete when it is not skipped and not every set is ticked (none or some) */
+function incOf(s, it) {
+  const L = s.log && s.log[it.id]; if (L && L.skipped) return null;
+  const total = Math.max(setsFor(it.id), L ? L.sets.length : 0), ticked = L ? L.sets.filter(x => x.ok).length : 0;
+  return ticked < total ? { ticked, total } : null;
+}
+function incomplete(s) { return items(s).map((it, i) => { const r = incOf(s, it); return r && { i, id: it.id, ticked: r.ticked, total: r.total }; }).filter(Boolean); }
 function sessionStats(sess) {
   let sets = 0, vol = 0; const skipped = [], bests = [], open = [];
   const prev = done().filter(x => x !== sess);
@@ -388,7 +439,7 @@ function vFinish(sess) {
   return `<div class="fade fin" style="text-align:center"><div class="photo">${ui.photo ? `<img src="${esc(ui.photo)}" alt="">` : '<div class="ph">💗</div>'}<span class="badge">🎉</span></div>
   <h1>You did it! 💗</h1><div class="mute">${st.sets} set${st.sets === 1 ? '' : 's'} logged${st.skipped.length ? ' · ' + st.skipped.length + ' skipped' : ''}. So proud of you.</div>
   <div class="card"><div class="mute small">Total lifted today 💪</div><div class="big"><span id="cnt" data-to="${st.vol}">0</span><span style="font-size:24px"> kg</span></div></div>
-  ${st.bests.length ? `<div class="card" style="text-align:left"><b>New personal best 🏅</b><ul class="clean">${st.bests.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>` : ''}
+  ${st.bests.length ? `<div class="card" style="text-align:left"><b>New personal best 🏅</b><ul class="clean bests">${st.bests.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>` : ''}
   ${st.skipped.length ? `<div class="mute small">Skipped: ${esc(st.skipped.join(', '))}</div>` : ''}
   ${st.open.length ? `<div class="mute small" style="margin-top:6px">Not done yet: ${esc(st.open.join(', '))}. <button class="link" data-a="sheet" data-k="overview">Go back to one</button></div>` : ''}
   <div class="card" style="text-align:left"><b>Any arm or back pain?</b><div class="opts"><button class="opt ${sess.pain === 'none' ? 'on' : ''}" data-a="pain" data-k="none">None</button><button class="opt ${sess.pain === 'mild' ? 'on' : ''}" data-a="pain" data-k="mild">Mild</button><button class="opt bad ${sess.pain === 'bad' ? 'on' : ''}" data-a="pain" data-k="bad">Bad</button></div><div class="mute small">Optional. It helps the app decide whether to raise weights next time.</div></div></div>
@@ -410,7 +461,8 @@ function series(id) {
     return { d: s.date, v };
   }).filter(Boolean);
 }
-function chartSvg(pts, unit) {
+function chartSvg(pts, unit, o) {
+  o = Object.assign({ act: 'pt', sel: ui.pt, best: true }, o);
   
   const W = 340, H = 190, pl = 34, pr = 14, pt = 22, pb = 28;
   if (!pts.length) return '<div class="mute" style="padding:30px 0;text-align:center">Nothing logged yet.</div>';
@@ -423,9 +475,9 @@ function chartSvg(pts, unit) {
   const area = `${line} L${x(pts.length - 1).toFixed(1)} ${H - pb} L${x(0).toFixed(1)} ${H - pb} Z`;
   const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#EDE5DC"/><text x="${pl - 6}" y="${y(v) + 4}" font-size="11" fill="#8A7F77" text-anchor="end">${fmt(v)}</text>`).join('');
   const bestV = Math.max(...pts.map(p => p.v));
-  const dots = pts.map((p, i) => `<g data-a="pt" data-k="${i}" style="cursor:pointer"><circle cx="${x(i)}" cy="${y(p.v)}" r="18" fill="transparent"/><circle class="pt" style="animation-delay:${i * 90}ms" cx="${x(i)}" cy="${y(p.v)}" r="${i === pts.length - 1 ? 6 : 4}" fill="${i === pts.length - 1 ? '#FF6B8B' : '#fff'}" stroke="#FF6B8B" stroke-width="3"/></g>`).join('')
-    + (ui.pt != null && pts[ui.pt] ? (() => { const p = pts[ui.pt], px = Math.min(W - 60, Math.max(60, x(ui.pt))); return `<g><rect x="${px - 52}" y="${Math.max(2, y(p.v) - 44)}" width="104" height="30" rx="10" fill="#FF6B8B"/><text x="${px}" y="${Math.max(2, y(p.v) - 44) + 19}" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">${fmt(p.v)} ${unit} · ${esc(fd(p.d))}</text></g>`; })() : '')
-    + (pts.length > 1 ? (() => { const i = pts.findIndex(p => p.v === bestV); return `<text x="${x(i)}" y="${y(bestV) - 12}" font-size="10.5" font-weight="800" fill="#4DBF9B" text-anchor="middle">BEST</text>`; })() : '');
+  const dots = pts.map((p, i) => `<g data-a="${o.act}" data-k="${i}" style="cursor:pointer"><circle cx="${x(i)}" cy="${y(p.v)}" r="18" fill="transparent"/><circle class="pt" style="animation-delay:${i * 90}ms" cx="${x(i)}" cy="${y(p.v)}" r="${i === pts.length - 1 ? 6 : 4}" fill="${i === pts.length - 1 ? '#FF6B8B' : '#fff'}" stroke="#FF6B8B" stroke-width="3"/></g>`).join('')
+    + (o.sel != null && pts[o.sel] ? (() => { const p = pts[o.sel], px = Math.min(W - 60, Math.max(60, x(o.sel))); return `<g><rect x="${px - 52}" y="${Math.max(2, y(p.v) - 44)}" width="104" height="30" rx="10" fill="#FF6B8B"/><text x="${px}" y="${Math.max(2, y(p.v) - 44) + 19}" font-size="12.5" font-weight="700" fill="#fff" text-anchor="middle">${fmt(p.v)} ${unit} · ${esc(fd(p.d))}</text></g>`; })() : '')
+    + (o.best && pts.length > 1 ? (() => { const i = pts.findIndex(p => p.v === bestV); return `<text x="${x(i)}" y="${y(bestV) - 12}" font-size="10.5" font-weight="800" fill="#4DBF9B" text-anchor="middle">BEST</text>`; })() : '');
   const lab = `<text x="${x(0)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="${pts.length > 1 ? 'start' : 'middle'}">${esc(fd(pts[0].d))}</text>` + (pts.length > 1 ? `<text x="${x(pts.length - 1)}" y="${H - 8}" font-size="11" fill="#8A7F77" text-anchor="end">${esc(fd(pts[pts.length - 1].d))}</text>` : '');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6B8B" stop-opacity=".25"/><stop offset="1" stop-color="#FF6B8B" stop-opacity="0"/></linearGradient></defs>${grid}${pts.length > 1 ? `<path d="${area}" fill="url(#g)"/><path d="${line}" fill="none" stroke="#FF6B8B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}${dots}${lab}</svg>`;
 }
@@ -446,11 +498,14 @@ function spark(pts) {
   const last = xy(pts[pts.length - 1], pts.length - 1);
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true">${pts.length > 1 ? `<polyline points="${pts.map((p, i) => xy(p, i).map(n => n.toFixed(1)).join(',')).join(' ')}"/>` : ''}<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5"/></svg>`;
 }
+function swimLines(m0) {
+  return S.swims.filter(d => parse(d) >= m0 && swimLine(d)).sort().map(d => `<div class="small swl">🏊 ${esc(DAYN[parse(d).getDay()])} · ${swimLine(d)}</div>`).join('');
+}
 function vProgress() {
   const D = done(), m0 = monday(new Date()), L = lifts();
   const wk = D.filter(x => parse(x.date) >= m0).length, sw = S.swims.filter(d => parse(d) >= m0).length;
   const hearts = '<span class="hearts">' + '♥'.repeat(Math.min(wk, 3)) + '<span>' + '♡'.repeat(Math.max(0, 3 - wk)) + '</span></span>';
-  const week = `<div class="card"><b>This week 🗓️</b><div class="wk"><div>${hearts}<span class="small mute">${wk} of 3 workouts</span></div><div><span class="wkn">🏊 ${sw}</span><span class="small mute">swim${sw === 1 ? '' : 's'}</span></div></div>${weekStrip()}<div class="mute small" style="margin-top:10px">Tap a ✓ to see that workout. Missed logging a swim? Tap the day.</div></div>`;
+  const week = `<div class="card"><b>This week 🗓️</b><div class="wk"><div>${hearts}<span class="small mute">${wk} of 3 workouts</span></div><div><span class="wkn">🏊 ${sw}</span><span class="small mute">swim${sw === 1 ? '' : 's'}</span></div></div>${weekStrip()}${swimLines(m0)}<div class="mute small" style="margin-top:10px">Tap a ✓ to see that workout. Missed logging a swim? Tap the day.</div></div>`;
   let h = `<div class="fade"><div class="hero">${avatar()}<div style="flex:1"><div class="mute">Am I getting stronger?</div><h1 style="margin-top:2px">Progress</h1></div></div>`;
   if (!D.length) return h + `<div class="card" style="text-align:center"><div style="font-size:44px">🌱</div><h2>Your progress lives here</h2><div class="mute">Finish your first workout and you'll see yourself getting stronger 💗</div></div>${week}${bodyCard()}</div>${footer()}${nav('progress')}`;
   const top = L.find(l => l.gain > 0);
@@ -479,35 +534,28 @@ function vProgress() {
   h += `<div class="card"><b>How your body felt 🌷</b><div class="pain">${R.map(s => `<div><i class="p-${esc(s.pain || 'na')}"></i><span>${esc(shortDate(s.date))}</span></div>`).join('')}</div><div class="legend small mute"><span><i class="p-none"></i>None</span><span><i class="p-mild"></i>Mild</span><span><i class="p-bad"></i>Bad</span><span><i class="p-na"></i>Not answered</span></div><div style="margin-top:8px">${msg}</div></div>`;
   return h + bodyCard() + `</div>${footer()}${nav('progress')}`;
 }
-/* optional body diary: dated kg (and waist cm) entries in S.body. No goals, no judgement, no red/green. */
+/* optional body diary: dated kg (and waist cm) entries in S.body. No goals, no judgement, no red/green, no "best". One line at a time. */
 function bodyCard() {
   const B = (S.body || []).filter(x => x && x.d && x.kg), last = B[B.length - 1];
+  const hasW = B.some(x => x.waist), m = ui.bm === 'waist' && hasW ? 'waist' : 'kg';
+  const pts = B.filter(x => m === 'kg' || x.waist).map(x => ({ d: x.d, v: m === 'kg' ? x.kg : x.waist })).slice(-24);
   let h = `<div class="card"><b>Body check-in 🌸</b> <span class="small mute">optional</span><div class="mute small">Just a diary for you. Bodies change a little day to day, and that's okay.</div>
   <div class="bin"><label class="num"><input inputmode="decimal" data-a="bkg" value="${esc(ui.bkg)}" placeholder="–" aria-label="Weight in kg"><span class="unit">kg</span></label><label class="num"><input inputmode="decimal" data-a="bwaist" value="${esc(ui.bwaist)}" placeholder="–" aria-label="Waist in cm, optional"><span class="unit">waist cm (optional)</span></label><button class="btn sm" data-a="bodysave">Save</button></div>`;
-  if (last) h += (B.length > 1 ? bodySvg(B) : '') + `<div class="small mute" style="margin-top:6px">Last: <b>${fmt(last.kg)} kg</b>${last.waist ? ` · waist ${fmt(last.waist)} cm` : ''} · ${esc(shortDate(last.d))} · <button class="link" data-a="bodyundo">remove</button></div>`;
+  if (last) {
+    h += '<div class="bodychart">' + (hasW ? `<div class="chips bchips"><button class="chip ${m === 'kg' ? 'on' : ''}" data-a="bm" data-k="kg">Weight (kg)</button><button class="chip ${m === 'waist' ? 'on' : ''}" data-a="bm" data-k="waist">Waist (cm)</button></div>` : '')
+      + chartSvg(pts, m === 'kg' ? 'kg' : 'cm', { act: 'bpt', sel: ui.bpt, best: false })
+      + (pts.length < 2 ? '<div class="small mute" style="text-align:center">Add another check-in to see your line</div>' : '') + '</div>';
+    h += `<div class="small mute" style="margin-top:6px">Last: <b>${fmt(last.kg)} kg</b>${last.waist ? ` · waist ${fmt(last.waist)} cm` : ''} · ${esc(shortDate(last.d))} · <button class="link" data-a="bodyundo">remove</button></div>`;
+  }
   return h + `</div>`;
 }
-function bodySvg(B) {
-  const pts = B.slice(-12), W = 300, H = 64, vs = pts.map(p => p.kg);
-  let lo = Math.min(...vs), hi = Math.max(...vs); if (hi - lo < 2) { const m = (hi + lo) / 2; lo = m - 1; hi = m + 1; }
-  const xy = (p, i) => [8 + i * (W - 16) / (pts.length - 1), 8 + (1 - (p.kg - lo) / (hi - lo)) * (H - 26)];
-  const last = xy(pts[pts.length - 1], pts.length - 1);
-  return `<svg class="bchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight entries over time"><polyline points="${pts.map((p, i) => xy(p, i).map(n => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4"/><text x="8" y="${H - 3}">${esc(shortDate(pts[0].d))}</text><text x="${W - 8}" y="${H - 3}" text-anchor="end">${esc(shortDate(pts[pts.length - 1].d))}</text></svg>`;
-}
 
-/* "Find it" photos: machines/<id>.jpg + machines/credits.json. The photo is only requested when its sheet opens. */
-const safeUrl = u => /^https?:\/\//.test(u || '') ? esc(u) : '';
-const lnk = (u, t) => safeUrl(u) ? `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : esc(t);
-function creditLine(c) { return `Photo: ${lnk(c.source_url, c.author)}, ${lnk(c.license_url, c.license)}`; }
-function loadCred() { if (CRED || ui.credLoading) return; ui.credLoading = true; fetch('machines/credits.json').then(r => r.json()).then(j => { CRED = j; ui.credLoading = false; if (ui.sheet === 'find' || ui.sheet === 'credits') render(); }).catch(() => { ui.credLoading = false; }); }
+/* "Example" photos: machines/<id>.jpg (data in machines/credits.json: file, w, h, shows). Attribution lives in README.md and machines/CREDITS.md. The photo is only requested when its sheet opens. */
+function loadCred() { if (CRED || ui.credLoading) return; ui.credLoading = true; fetch('machines/credits.json').then(r => r.json()).then(j => { CRED = j; ui.credLoading = false; if (ui.sheet === 'find') render(); }).catch(() => { ui.credLoading = false; }); }
 function vFind(id) {
   const e = E(id); loadCred(); const c = CRED && CRED[id];
-  if (!e || !c) return `<h2>Find it 📷</h2><div class="mute small">${CRED ? 'No photo for this one yet.' : 'Loading the photo…'}</div>`;
-  return `<h2>Find ${esc(e.name.toLowerCase())} 📷</h2><img class="mimg" src="machines/${esc(c.file)}" width="${+c.w}" height="${+c.h}" alt="${esc(c.shows)}" decoding="async"><div class="small" style="margin-top:8px">${esc(c.shows)}</div>${e.find ? `<div class="cue">${esc(e.find)}</div>` : ''}<div class="small mute" style="margin-top:8px">${creditLine(c)}</div>`;
-}
-function vCredits() {
-  loadCred();
-  return `<h2>Photo credits 📷</h2><div class="mute small">Photos from Wikimedia Commons, used under their licences.</div>` + (CRED ? Object.keys(P.ex).filter(id => CRED[id]).map(id => `<div class="small" style="margin-top:8px"><b>${esc(E(id).name)}</b><br>${creditLine(CRED[id])}</div>`).join('') : '<div class="mute small">Loading…</div>');
+  if (!e || !c) return `<h2>Example 📷</h2><div class="mute small">${CRED ? 'No photo for this one yet' : 'Loading the photo…'}</div>`;
+  return `<h2>Example: ${esc(e.name.toLowerCase())} 📷</h2><img class="mimg" src="machines/${esc(c.file)}" width="${+c.w}" height="${+c.h}" alt="${esc(c.shows)}" decoding="async"><div class="small" style="margin-top:8px">${esc(c.shows)}</div>${e.find ? `<div class="cue">${esc(e.find)}</div>` : ''}`;
 }
 /* ---------- sheets ---------- */
 function vSheet(isNew) {
@@ -522,7 +570,12 @@ function vSheet(isNew) {
   else if (k === 'how' && E(ui.how)) { const e = E(ui.how), cues = (e.cue || '').split(' ').filter(Boolean).map(c => P.cues[c]).join(' '), note = (S.notes || {})[ui.how];
     b = `<span class="tag">${kindOf(e, ui.how)}</span><h2 style="margin-top:10px">${e.name}</h2><div class="mute small">${planTxt(ui.how)}${e.tempo ? ` · Tempo ${e.tempo}` : ''}</div><div style="margin-top:8px">${e.how}</div>${cues ? `<div class="cue">${cues}</div>` : ''}${e.note ? `<div class="cue">${e.note}</div>` : ''}${note ? `<div class="small" style="margin-top:8px">🔧 My setup: <b>${esc(note)}</b></div>` : ''}${video(e)}`; }
   else if (k === 'day') b = vDay(ui.day);
-  else if (k === 'credits') b = vCredits();
+  else if (k === 'swim') { const w = ui.sw || {}, st = (f, unit, v) => `<div class="step"><button data-a="swstep" data-f="${f}" data-d="-1" aria-label="Less ${unit}">−</button><label class="num"><input inputmode="numeric" data-a="swtype" data-f="${f}" value="${esc(v)}" placeholder="–" aria-label="${unit}, optional"><span class="unit">${unit}</span></label><button data-a="swstep" data-f="${f}" data-d="1" aria-label="More ${unit}">+</button></div>`;
+    b = `<h2>${ui.swimEdit ? 'Swim details 🏊' : 'Nice swim 🏊'}</h2><div class="mute small">${ui.swimEdit ? 'Change anything you like' : 'Your swim is logged. Add details only if you want to'}</div><div class="swg"><div><div class="small mute">Minutes</div>${st('min', 'min', w.min)}</div><div><div class="small mute">Distance</div>${st('m', 'm', w.m)}</div></div><div class="opts swf">${FEELS.map(f => `<button class="opt ${w.feel === f ? 'on' : ''}" data-a="swfeel" data-k="${f}" aria-pressed="${w.feel === f}">${FEELT[f]}</button>`).join('')}</div><input class="codein swn" data-a="swnote" maxlength="120" autocomplete="off" value="${esc(w.note)}" placeholder="A short note (optional)" aria-label="Note, optional"><div style="height:12px"></div><button class="btn" data-a="swsave">Save</button><div style="height:8px"></div><button class="btn ghost sm" data-a="closesheet">${ui.swimEdit ? 'Close' : 'Just log it'}</button>${ui.swimEdit ? `<div style="text-align:center;margin-top:10px"><button class="link small" data-a="swremove">Remove this swim</button></div>` : ''}`; }
+  else if (k === 'plan') { const sel = ui.planSel || plan();
+    b = `<h2>Choose my 3 days 💗</h2><div class="mute small">Pick the 3 days that suit you. You can change this any time, and you can always train on other days too.</div><div class="chd">${[1, 2, 3, 4, 5, 6, 0].map(w => `<button class="chd-b ${sel.includes(w) ? 'on' : ''}" data-a="pday" data-k="${w}" aria-pressed="${sel.includes(w)}" aria-label="${DAYN[w]}">${DL[w]}</button>`).join('')}</div><div class="small mute" style="text-align:center">${sel.length} of 3 chosen</div><div style="height:12px"></div><button class="btn" data-a="saveplan" ${sel.length === 3 ? '' : 'disabled'}>Save my days 💗</button>`; }
+  else if (k === 'finishcheck' && active()) { const inc = incomplete(active());
+    b = `<h2>Almost there 💗</h2><div class="mute small">These still have sets left:</div><div class="fclist">${inc.map(r => `<button class="ovrow inc" data-a="jump" data-k="${r.i}"><span class="ln"><b>${esc(E(r.id).name)}</b><span class="small mute">${r.ticked ? `${r.ticked} of ${r.total} sets` : 'not started'}</span></span><span class="pc" aria-hidden="true">›</span></button>`).join('')}</div><div style="height:12px"></div><button class="btn" data-a="gofirst">Go back and finish them</button><div style="height:8px"></div><button class="btn ghost sm" data-a="finishanyway">Finish anyway</button>`; }
   else if (k === 'find' && active() && ui.view === 'ex') b = vFind(cur().it.id);
   else if (active() && ['swap', 'setup', 'tempo', 'overview'].includes(k)) {
     const { s, list, it } = cur(), pos = list.indexOf(it), e = E(it.id);
@@ -537,10 +590,10 @@ function vSheet(isNew) {
     } else {
       const nd = list.filter(x => stat(s, x.id) !== 'todo').length, ic = { done: '✓', skipped: '↷', todo: '' };
       b = `<h2>All exercises 📋</h2><div class="mute small">${Number(nd)} of ${list.length} done. Machine taken? Tap another one to do it first, then come back.</div>`
-        + list.map((x, i) => { const st = stat(s, x.id), c = i === pos && ui.view === 'ex'; return `${!i || list[i - 1].block !== x.block ? `<div class="grp">${x.block}</div>` : ''}<button class="ovrow ${st} ${c ? 'cur' : ''}" data-a="jump" data-k="${i}"><i>${c ? '▶' : ic[st]}</i><span class="ln"><b>${esc(E(x.id).name)}</b>${x.id !== x.orig ? `<span class="small mute">instead of ${esc(E(x.orig).name.toLowerCase())}</span>` : ''}</span><span class="small mute">${st === 'skipped' ? 'skipped' : st === 'done' ? Number(okSets(s, x.id).length) + '/' + Number(s.log[x.id].sets.length) + ' sets' : c ? 'now' : ''}</span></button>`; }).join('');
+        + list.map((x, i) => { const st = stat(s, x.id), c = i === pos && ui.view === 'ex', inc = incOf(s, x); return `${!i || list[i - 1].block !== x.block ? `<div class="grp">${x.block}</div>` : ''}<button class="ovrow ${st} ${c ? 'cur' : ''} ${inc ? 'inc' : ''}" data-a="jump" data-k="${i}"><i>${c ? '▶' : inc && inc.ticked ? '◐' : ic[st]}</i><span class="ln"><b>${esc(E(x.id).name)}</b>${x.id !== x.orig ? `<span class="small mute">instead of ${esc(E(x.orig).name.toLowerCase())}</span>` : ''}</span><span class="small mute">${inc ? (inc.ticked ? Number(inc.ticked) + ' of ' + Number(inc.total) + ' sets' : c ? 'now' : 'not started') : st === 'skipped' ? 'skipped' : st === 'done' ? Number(okSets(s, x.id).length) + '/' + Number(s.log[x.id].sets.length) + ' sets' : c ? 'now' : ''}</span></button>`; }).join('');
     }
   }
-  return `<div class="sheet ${isNew ? 'anew' : ''}" data-a="closesheet"><div data-stop>${b}<div style="height:16px"></div><button class="btn ${k === 'setup' ? 'ghost' : ''}" data-a="closesheet">${k === 'intro' ? 'Got it' : 'Close'}</button></div></div>`;
+  return `<div class="sheet ${isNew ? 'anew' : ''}" data-a="closesheet"><div data-stop>${b}<div style="height:16px"></div>${k === 'finishcheck' || k === 'swim' ? '' : `<button class="btn ${k === 'setup' ? 'ghost' : ''}" data-a="closesheet">${k === 'intro' ? 'Got it' : 'Close'}</button>`}</div></div>`;
 }
 /* what she did on one day: every exercise with kg × reps, skipped, pain answer and swim */
 function setsTxt(e, ok) {
@@ -560,7 +613,7 @@ function vDay(d) {
       return `<div class="drow ${ok.length ? '' : 'off'}"><span>${esc(e.name)}${it.id !== it.orig ? ` <small>(swap)</small>` : ''}</span><span>${res}</span></div>`;
     }).join('') + `</div><div class="small" style="margin-top:8px">Arm or back pain: <b>${esc(PN[s.pain] || 'not answered')}</b></div>`;
   });
-  return b + `<div style="height:10px"></div><button class="btn ghost sm" data-a="swimday" data-k="${esc(d)}">${swam ? '🏊 Swam this day ✓ (tap to undo)' : '🏊 I swam this day too'}</button>`;
+  return b + (swam && swimLine(d) ? `<div class="small swl" style="margin-top:8px">🏊 ${swimLine(d)}</div>` : '') + `<div style="height:10px"></div><button class="btn ghost sm" data-a="swimday" data-k="${esc(d)}">${swam ? '🏊 Swam this day ✓ (tap for details)' : '🏊 I swam this day too'}</button>`;
 }
 function vRest() {
   if (ui.view !== 'ex' || ui.restEnd < Date.now()) return '';
@@ -620,10 +673,40 @@ const A = {
   },
   cont() { const s = active(); ui.view = s && s.fin ? 'finish' : 'ex'; takeLock(); },
   discard() { if (confirm('Discard this workout? Nothing from it will be saved.')) { S.sessions = S.sessions.filter(s => s.done); setRest(0); save(); } },
-  swimday(k) { const i = S.swims.indexOf(k); i < 0 ? S.swims.push(k) : S.swims.splice(i, 1); save(); buzz(15); },
-  swim() { const t = todayStr(), i = S.swims.indexOf(t); i < 0 ? S.swims.push(t) : S.swims.splice(i, 1); save(); buzz(15); },
-  sheet(k) { ui.sheet = k; },
-  closesheet() { ui.sheet = null; },
+  // the swim is logged the moment she taps; the sheet only adds optional details, so closing it never loses the swim
+  swimday(k) { const had = S.swims.includes(k); if (!had) { S.swims.push(k); save(); } openSwim(k, had); buzz(15); },
+  swim() { A.swimday(todayStr()); },
+  swstep(_, el) {
+    const f = el.dataset.f, d = +el.dataset.d, cap = f === 'min' ? 600 : 10000, st = f === 'min' ? 5 : 25;
+    const v = (+ui.sw[f] || 0) + d * st; ui.sw[f] = v <= 0 ? '' : Math.min(cap, v); buzz(8);
+  },
+  swfeel(k) { ui.sw.feel = ui.sw.feel === k ? '' : (FEELS.includes(k) ? k : ''); },
+  swsave() {
+    const d = ui.swimDay, w = ui.sw || {}, y = {};
+    if (!S.swims.includes(d)) S.swims.push(d);
+    if (+w.min > 0) y.min = Math.min(600, Math.round(+w.min));
+    if (+w.m > 0) y.m = Math.min(10000, Math.round(+w.m));
+    if (FEELS.includes(w.feel)) y.feel = w.feel;
+    const n = String(w.note || '').trim().slice(0, 120); if (n) y.note = n;
+    S.swimInfo = S.swimInfo || {}; Object.keys(y).length ? S.swimInfo[d] = y : delete S.swimInfo[d];
+    if (!Object.keys(S.swimInfo).length) delete S.swimInfo;
+    ui.sheet = null; save(); toast('Saved 🏊', 'ready');
+  },
+  swremove() {
+    const d = ui.swimDay; S.swims = S.swims.filter(x => x !== d); if (S.swimInfo) { delete S.swimInfo[d]; if (!Object.keys(S.swimInfo).length) delete S.swimInfo; }
+    ui.sheet = null; save(); toast('Swim removed');
+  },
+  sheet(k) { ui.sheet = k; if (k === 'plan') ui.planSel = plan().slice(); },
+  closesheet() { ui.sheet = null; ui.planSel = null; },
+  pday(k) {
+    const w = +k, sel = ui.planSel || (ui.planSel = plan().slice()), i = sel.indexOf(w);
+    if (i >= 0) sel.splice(i, 1); else if (sel.length < 3) sel.push(w); else toast('That is 3 already. Tap one to swap it 💗');
+  },
+  saveplan() { const pl = cleanPlan(ui.planSel); if (!pl) return; S.plan = pl; ui.sheet = null; ui.planSel = null; save(); toast('Saved. Your days are set 💗', 'ready'); },
+  bm(k) { ui.bm = k === 'waist' ? 'waist' : 'kg'; ui.bpt = null; },
+  bpt(k) { ui.bpt = ui.bpt === +k ? null : +k; buzz(6); },
+  gofirst() { const s = active(), r = s && incomplete(s)[0]; if (r) A.jump(r.i); else ui.sheet = null; },
+  finishanyway() { const s = active(); if (!s) return; ui.sheet = null; ui.view = 'finish'; s.fin = true; save(); scrollTo(0, 0); },
   enter() { doLogin(ui.code); },
   sendreq() { sendReq(); },
   video() { ui.video = !ui.video; },
@@ -670,7 +753,7 @@ const A = {
   bodyundo() { const B = S.body || []; if (B.length && confirm('Remove the ' + shortDate(B[B.length - 1].d) + ' check-in?')) { B.pop(); save(); } },
   next() {
     const { s, list } = cur(); ui.video = false; setRest(0);
-    if ((s.pos || 0) >= list.length - 1) { ui.view = 'finish'; s.fin = true; } else s.pos = (s.pos || 0) + 1;
+    if ((s.pos || 0) >= list.length - 1) { if (incomplete(s).length) { ui.sheet = 'finishcheck'; return; } ui.view = 'finish'; s.fin = true; } else s.pos = (s.pos || 0) + 1;
     save(); scrollTo(0, 0);
   },
   back() { const s = active(); if (s) s.fin = false; ui.view = 'ex'; save(); },
@@ -691,7 +774,7 @@ const A = {
   },
   import(_, el) {
     const f = el.files[0]; if (!f) return; const r = new FileReader();
-    r.onload = () => { try { const d = cleanSnap(JSON.parse(r.result)); if (!d) throw 0; S = d; save(); ui.sheet = null; render(); toast('Restored'); } catch (e) { toast('That file did not work'); } };
+    r.onload = () => { try { const d = cleanSnap(JSON.parse(r.result)); if (!d) throw 0; S = withPlan(d); save(); ui.sheet = null; render(); toast('Restored'); } catch (e) { toast('That file did not work'); } };
     r.readAsText(f);
   }
 };
@@ -699,7 +782,7 @@ $app.addEventListener('click', ev => {
   let t = ev.target.closest('[data-a]'); if (!t) return;
   const a = t.dataset.a;
   if (a === 'closesheet' && t.classList.contains('sheet') && ev.target.closest('[data-stop]')) return;
-  if (a === 'type' || a === 'import' || a === 'code' || a === 'draft' || a === 'bkg' || a === 'bwaist') return;
+  if (a === 'type' || a === 'import' || a === 'code' || a === 'draft' || a === 'bkg' || a === 'bwaist' || a === 'swtype' || a === 'swnote') return;
   if (A[a]) { A[a](t.dataset.k, t); render(); }
 });
 $app.addEventListener('change', ev => { const t = ev.target.closest('[data-a]'); if (!t) return; if (t.dataset.a === 'type') { A.type(null, t); render(); } else if (t.dataset.a === 'import') A.import(null, t); });
@@ -707,6 +790,8 @@ $app.addEventListener('input', ev => {
   const t = ev.target, a = t.dataset && t.dataset.a;
   if (a === 'code') ui.code = t.value; else if (a === 'draft') ui.draft = t.value;
   else if (a === 'bkg') ui.bkg = t.value; else if (a === 'bwaist') ui.bwaist = t.value;
+  else if (a === 'swtype') { const v = parseFloat(String(t.value).replace(',', '.')); ui.sw[t.dataset.f] = isNaN(v) || v <= 0 ? '' : v; }
+  else if (a === 'swnote') ui.sw.note = t.value.slice(0, 120);
   else if (a === 'type' && active()) A.type(null, t); // saved on every keystroke, so closing the app mid-typing loses nothing
 });
 $app.addEventListener('keydown', ev => {
