@@ -13,6 +13,7 @@ from urllib.parse import urljoin
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Page, CDPError  # noqa: E402
+from formtests import FormChecks  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844)]
@@ -68,7 +69,7 @@ JS_SNAP = r"""(()=>{
     nextLabel:t('.bar [data-a=next]'),anims:""" + JS_ANIMS + r"""}})()"""
 
 
-class Suite:
+class Suite(FormChecks):
     def __init__(self, base, chrome, verbose):
         self.base, self.chrome, self.verbose = base, chrome, verbose
         self.errors = []
@@ -1412,6 +1413,14 @@ class Suite:
         self.check("22c zh: safety invariants (tingle banner, Skip, doctor link)", lambda: self.zh(lambda: self.c_safety(walks_zh, "zh")))
         self.check("23 zh: no page scroll on any non-Progress screen/sheet (360x640, 390x844, 412x915)", lambda: self.zh(self.c_noscroll))
         self.check("24 zh: week strip identical circles; Aim-for boxes never wrap", lambda: self.zh(lambda: (lambda a, b: (a[0] and b[0], a[1] + b[1]))(self.c_strip(), self.c_aim())))
+        # ---- Form check (opt-in, experimental): docs/form-check-design.md ----
+        self.check("25 form rules: synthetic fixtures give the expected reps/flags; no score without reps; FORM_EX safe", self.c_formrules)
+        self.check("26 Form check OFF (default, legacy, off+history): zero form DOM, no camera, no model request, no cache", self.c_form_off)
+        self.check("27 settings sheet: svg gear, labelled switch (>=44px, keyboard), experimental badge, blur, no scroll/flash; screenshots", self.c_settings)
+        self.check("28 Form check ON: pill only on eligible moves, fits, +/- still; Progress form-trend card; hidden when OFF", self.c_form_on)
+        self.check("29 form data: cleanSnap drops junk, legacy loads, pull merges by id, old backup keeps form", self.c_form_data)
+        self.check("30 form flow: overlay, record/choose, numbers-only result, no score on failure, nothing sent", self.c_form_flow)
+        self.check("31 zh: settings, Form check ON screens, card and result in Chinese", lambda: self.zh(lambda: (lambda a, b, c: (a[0] and b[0] and c[0], a[1] + b[1] + c[1]))(self.c_settings("zh"), self.c_form_on("zh"), self.c_form_flow("zh"))))
 
 
 def find_browser(explicit):

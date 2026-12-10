@@ -16,6 +16,9 @@ const isNum = x => typeof x === 'number' && isFinite(x), isDate = x => typeof x 
 const isEx = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(P.ex, id);
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 const FEELS = ['easy', 'good', 'tough'];
+/* Form check (opt-in, experimental, off by default). Same lists as formrules.js (tests/run.py check 25 keeps them equal). */
+const FORM_EX = ['boxsquat', 'bridge'];
+const FORM_FLAGS = { boxsquat: ['shallow', 'fast_down', 'no_lockout'], bridge: ['hips_low', 'overarch', 'short_hold'] };
 function cleanSession(x) {
   if (!isObj(x) || !isNum(x.id) || !isDate(x.date) || !(x.day === 1 || x.day === 2 || x.day === 3)) return null;
   const o = { id: x.id, date: x.date, day: x.day, done: x.done === true, pos: isNum(x.pos) && x.pos >= 0 ? Math.floor(x.pos) : 0, log: {}, swaps: {} };
