@@ -302,6 +302,21 @@ class FormChecks:
         return not probs, probs[:12] or [f"{n} exercise screens x 3 phones with Form check ON: pill only on {FORM_IDS}, no scroll, no overflow, +/- still; "
                                          "Progress card: 2 sparklines, trend vs first 3 checks, 'need more checks' line, experimental + disclaimer; hidden when OFF, history kept"]
 
+    # ---------- 32 week-8 Day 1 fits (4 sets), Form check OFF ----------
+    def c_wk8_fit(self):
+        P = self.prog(); probs, n = [], 0
+        S = self.fseed(P, form={"on": False, "log": []})
+        S["sessions"] = [self.mk(P, "2026-11-02", 2)]
+        for vp in ((360, 640), (390, 844), (412, 915)):
+            self.boot(vp, S); self.start_day(1)
+            for eid in self.walk_ids(P, 1):
+                self.settle(); n += 1
+                m = self.fitm()
+                if m["sh"] > m["ih"]:
+                    probs.append(f"{vp[0]}x{vp[1]} {eid}: scrollHeight {m['sh']} > innerHeight {m['ih']}")
+                self.click(".bar [data-a=next]"); self.sleep(0.05)
+        return not probs, probs[:12] or [f"{n} week-8 Day 1 screens x 3 phones, Form check OFF: scrollHeight <= innerHeight"]
+
     # ---------- 29 data: clean, merge, backup ----------
     def c_form_data(self):
         P = self.prog(); probs = []

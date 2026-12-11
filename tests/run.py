@@ -1421,6 +1421,7 @@ class Suite(FormChecks):
         self.check("29 form data: cleanSnap drops junk, legacy loads, pull merges by id, old backup keeps form", self.c_form_data)
         self.check("30 form flow: overlay, record/choose, numbers-only result, no score on failure, nothing sent", self.c_form_flow)
         self.check("31 zh: settings, Form check ON screens, card and result in Chinese", lambda: self.zh(lambda: (lambda a, b, c: (a[0] and b[0] and c[0], a[1] + b[1] + c[1]))(self.c_settings("zh"), self.c_form_on("zh"), self.c_form_flow("zh"))))
+        self.check("32 week-8 Day 1 (4 sets) fits every phone with Form check OFF", self.c_wk8_fit)
 
 
 def find_browser(explicit):
