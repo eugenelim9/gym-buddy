@@ -16,6 +16,29 @@ const isNum = x => typeof x === 'number' && isFinite(x), isDate = x => typeof x 
 const isEx = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(P.ex, id);
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 const FEELS = ['easy', 'good', 'tough'];
+/* Form check (opt-in, experimental, off by default). Same lists as formrules.js (tests/run.py check 25 keeps them equal). */
+const FORM_EX = ['boxsquat', 'bridge'];
+const FORM_FLAGS = { boxsquat: ['shallow', 'fast_down', 'no_lockout'], bridge: ['hips_low', 'overarch', 'short_hold'] };
+const FORM_MB = 21; // measured: wasm 14.9 MB + model 5.8 MB + loader/bundle 0.5 MB (form/mp-1.3.0/)
+const FORM_FILES = ['formcheck.js', 'formrules.js', 'form/mp-1.3.0/vision_bundle.mjs', 'form/mp-1.3.0/wasm/vision_wasm_internal.js', 'form/mp-1.3.0/wasm/vision_wasm_internal.wasm', 'form/mp-1.3.0/pose_landmarker_lite.task'];
+/* S.form = {on, log: [{id, d, ex, n, clean, depth, downS, holdS, flags}]}: numbers only, never video. Missing = off. */
+function cleanFormRow(x) {
+  if (!isObj(x) || !isNum(x.id) || !isDate(x.d) || !FORM_EX.includes(x.ex)) return null;
+  const n = x.n, c = x.clean;
+  if (!Number.isInteger(n) || n < 1 || n > 50 || !Number.isInteger(c) || c < 0 || c > n) return null;
+  const opt = (v, hi) => v == null ? null : isNum(v) && v >= 0 && v <= hi ? v : undefined;
+  const depth = opt(x.depth, 100), downS = opt(x.downS, 60), holdS = opt(x.holdS, 60);
+  if (depth === undefined || downS === undefined || holdS === undefined) return null;
+  const flags = {};
+  if (isObj(x.flags)) for (const k of Object.keys(x.flags)) if (FORM_FLAGS[x.ex].includes(k) && Number.isInteger(x.flags[k]) && x.flags[k] >= 1 && x.flags[k] <= n) flags[k] = x.flags[k];
+  return { id: x.id, d: x.d, ex: x.ex, n, clean: c, depth, downS, holdS, flags };
+}
+// first copy of an id wins (callers put the phone's rows first), oldest dropped past 300
+function cleanForm(f) {
+  if (!isObj(f)) return null;
+  const seen = new Set(), log = (Array.isArray(f.log) ? f.log : []).map(cleanFormRow).filter(r => r && !seen.has(r.id) && seen.add(r.id));
+  return { on: f.on === true, log: log.sort((a, b) => a.id - b.id).slice(-300) };
+}
 function cleanSession(x) {
   if (!isObj(x) || !isNum(x.id) || !isDate(x.date) || !(x.day === 1 || x.day === 2 || x.day === 3)) return null;
   const o = { id: x.id, date: x.date, day: x.day, done: x.done === true, pos: isNum(x.pos) && x.pos >= 0 ? Math.floor(x.pos) : 0, log: {}, swaps: {} };
@@ -51,6 +74,7 @@ function cleanSnap(r) {
     if (Object.keys(sw).length) o.swimInfo = sw;
   }
   if (isObj(r.notes)) { o.notes = {}; for (const id of Object.keys(r.notes)) if (isEx(id) && typeof r.notes[id] === 'string') o.notes[id] = r.notes[id].slice(0, 200); }
+  const fm = cleanForm(r.form); if (fm) o.form = fm;
   if (Array.isArray(r.body)) o.body = r.body.filter(b => isObj(b) && isDate(b.d) && isNum(b.kg) && (b.waist === undefined || isNum(b.waist))).map(b => b.waist === undefined ? { d: b.d, kg: b.kg } : { d: b.d, kg: b.kg, waist: b.waist });
   return o;
 }
@@ -120,6 +144,9 @@ async function pull() {
       if (S.body && S.body.length && !(r.body && r.body.length)) r.body = S.body;
       if (!r.plan && S.plan) r.plan = S.plan; // an older client's snapshot has no plan: keep hers
       if (!r.lang && S.lang) r.lang = S.lang;
+      // form check: an older client's snapshot has no form, so keep the phone's; otherwise merge the history by id, 'on' from the newer one
+      if (S.form) r.form = r.form ? cleanForm({ on: r.form.on, log: S.form.log.concat(r.form.log) }) : S.form;
+      if (r.form && !r.form.on) formOff();
       if (S.swimInfo) { const m = Object.assign({}, S.swimInfo, r.swimInfo || {}); for (const d of Object.keys(m)) if (!r.swims.includes(d)) delete m[d]; if (Object.keys(m).length) r.swimInfo = m; }
       withPlan(r);
       S = r; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
@@ -188,6 +215,7 @@ const E = id => { const e = P.ex[id], z = LANG() === 'zh' && P.zh && P.zh.ex && 
 const cueTxt = c => (LANG() === 'zh' && P.zh && P.zh.cues && P.zh.cues[c]) || P.cues[c];
 const dayName = d => (LANG() === 'zh' && P.zh && P.zh.days && P.zh.days[d]) || (P.days[d] ? P.days[d].name : '');
 const setsFor = id => { const e = E(id), w = weekNo(); return w <= 2 ? e.sets12 : (w >= 7 && e.sets7) ? e.sets7 : e.sets3; };
+const formOn = () => !!(S.form && S.form.on);
 const holdProgress = () => { const d = done().slice(-2); return d.length === 2 && d.every(s => s.pain === 'bad'); };
 const realId = (s, id) => (s.swaps && s.swaps[id]) || id;
 // s.later = main exercises she chose to do later this session (moved to the end of the main block)
@@ -298,7 +326,9 @@ function fit() {
   if (pl) pl.style.maxHeight = Math.min(LMIN, pl.scrollHeight) + 'px';
   const need = $app.scrollHeight, have = innerHeight;
   let z = 1;
-  if (need > have) { z = Math.max(0.78, (have - 10) / need); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; }
+  if (need > have) { z = Math.max(0.78, (have - 10) / need); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px';
+    // zoom rounds up to whole pixels: nudge down until the page really fits (never below the 78% floor)
+    for (let i = 0; i < 4 && z > 0.78 && root.scrollHeight > innerHeight; i++) { z = Math.max(0.78, z - 0.005); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; } }
   if (pl) { pl.style.maxHeight = ''; ui.plMax = 0; squeeze(56, z); }
 }
 let fitW = innerWidth;
@@ -364,8 +394,15 @@ function planList(day) {
     + P.days[day].main.map(id => { const e = E(id); return `<button class="prow" data-a="how" data-k="${esc(id)}"><span class="pn">${esc(e.name)}<small>${kindOf(e, id)}</small></span><span class="ps">${planTxt(id)}</span><span class="pc" aria-hidden="true">›</span></button>`; }).join('')
     + `</div><div class="small mute plannote" style="margin-top:8px">${t('plusWarm')}</div></div>`;
 }
+/* line icons (inline SVG, currentColor) */
+const svg = (d, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
+const ICON = {
+  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 18),
+  cam: svg('<path d="M15 10l4.6-2.3a1 1 0 0 1 1.4.9v6.8a1 1 0 0 1-1.4.9L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/>', 22),
+  down: svg('<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>', 22)
+};
 function footer() {
-  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">${t('doctorLink')}</button> · <button class="link" data-a="sheet" data-k="notes">${t('safetyLink')}</button> · <button class="link" data-a="sheet" data-k="backup">${t('backupLink')}</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">${t('suggest')}</button> · <button class="link" data-a="lang" aria-label="${esc(t('langAria'))}">${t('langBtn')}</button></div></div>`;
+  return `<div class="foot small mute"><button class="link" data-a="sheet" data-k="doctor">${t('doctorLink')}</button> · <button class="link" data-a="sheet" data-k="notes">${t('safetyLink')}</button> · <button class="link" data-a="sheet" data-k="backup">${t('backupLink')}</button><div style="margin-top:10px"><button class="link" data-a="sheet" data-k="request">${t('suggest')}</button> · <button class="link" data-a="lang" aria-label="${esc(t('langAria'))}">${t('langBtn')}</button> · <button class="link gear" data-a="sheet" data-k="settings" aria-label="${esc(t('setAria'))}">${ICON.gear}</button></div></div>`;
 }
 function nav(on) {
   return `<div class="bar"><div class="nav" style="width:100%"><button class="btn ghost sm ${on === 'home' ? 'on' : ''}" data-a="go" data-k="home">${t('navToday')}</button><button class="btn ghost sm ${on === 'progress' ? 'on' : ''}" data-a="go" data-k="progress">${t('navProg')}</button></div></div>`;
@@ -391,7 +428,8 @@ function vExercise(sess) {
   if (cues) h += `<div class="cue">${cues}</div>`;
   if (e.note) h += `<div class="cue">${e.note}</div>`;
   const note = (S.notes || {})[it.id];
-  const pills = (e.kind === 'machine' ? `<button class="pill" data-a="sheet" data-k="setup">🔧 ${note ? esc(note) : t('mySetup')}</button>` : '') + (e.tempo ? `<button class="pill tp" data-a="sheet" data-k="tempo">⏱ <b>${t('tempo')}</b> ${e.tempo}</button>` : '');
+  const pills = (e.kind === 'machine' ? `<button class="pill" data-a="sheet" data-k="setup">🔧 ${note ? esc(note) : t('mySetup')}</button>` : '') + (e.tempo ? `<button class="pill tp" data-a="sheet" data-k="tempo">⏱ <b>${t('tempo')}</b> ${e.tempo}</button>` : '')
+    + (formOn() && FORM_EX.includes(it.id) ? `<button class="pill fcp" data-a="formcheck" data-form>📹 ${t('fcPill')}</button>` : '');
   if (pills) h += `<div class="pills">${pills}</div>`;
   if (it.id !== 'bike' && ui.video) h += video(e);
   if (skipped) {
@@ -519,7 +557,7 @@ function vProgress() {
   const hearts = '<span class="hearts">' + '♥'.repeat(Math.min(wk, 3)) + '<span>' + '♡'.repeat(Math.max(0, 3 - wk)) + '</span></span>';
   const week = `<div class="card"><b>${t('thisWeek')}</b><div class="wk"><div>${hearts}<span class="small mute">${t('nOf3', wk)}</span></div><div><span class="wkn">🏊 ${sw}</span><span class="small mute">${t('swimsLbl', sw)}</span></div></div>${weekStrip()}${swimLines(m0)}<div class="mute small" style="margin-top:10px">${t('stripNote')}</div></div>`;
   let h = `<div class="fade"><div class="hero">${avatar()}<div style="flex:1"><div class="mute">${t('getStronger')}</div><h1 style="margin-top:2px">${t('progTitle')}</h1></div></div>`;
-  if (!D.length) return h + `<div class="card" style="text-align:center"><div style="font-size:44px">🌱</div><h2>${t('emptyH')}</h2><div class="mute">${t('emptyP')}</div></div>${week}${bodyCard()}</div>${footer()}${nav('progress')}`;
+  if (!D.length) return h + `<div class="card" style="text-align:center"><div style="font-size:44px">🌱</div><h2>${t('emptyH')}</h2><div class="mute">${t('emptyP')}</div></div>${week}${formCard()}${bodyCard()}</div>${footer()}${nav('progress')}`;
   const top = L.find(l => l.gain > 0);
   const headline = D.length === 1 ? t('first1')
     : t('doneN', D.length) + (top ? t('upSince', top.e.name, amt(top.gain, top.unit)) : t('everyOne'));
@@ -544,7 +582,24 @@ function vProgress() {
   // recent workouts: tap one to see exactly what she did
   h += `<div class="card"><b>${t('recent')}</b><div class="mute small">${t('tapDid')}</div>${D.slice(-6).reverse().map(s => `<button class="lift" data-a="day" data-k="${esc(s.date)}"><span class="ln"><b>${esc(shortDate(s.date))} · ${t('dayNo', Number(s.day))}</b><span class="small mute">${esc(dayName(s.day))} · ${t('nSets', Number(sessionStats(s).sets))}</span></span><i class="pdot p-${esc(s.pain || 'na')}" aria-hidden="true"></i><span class="pc" aria-hidden="true">›</span></button>`).join('')}</div>`;
   h += `<div class="card"><b>${t('felt')}</b><div class="pain">${R.map(s => `<div><i class="p-${esc(s.pain || 'na')}"></i><span>${esc(shortDate(s.date))}</span></div>`).join('')}</div><div class="legend small mute"><span><i class="p-none"></i>${t('pNone')}</span><span><i class="p-mild"></i>${t('pMild')}</span><span><i class="p-bad"></i>${t('pBad')}</span><span><i class="p-na"></i>${t('pNA')}</span></div><div style="margin-top:8px">${msg}</div></div>`;
-  return h + bodyCard() + `</div>${footer()}${nav('progress')}`;
+  return h + formCard() + bodyCard() + `</div>${footer()}${nav('progress')}`;
+}
+/* Form check trend (only while the switch is on): share of reps with nothing flagged per check, from stored numbers only.
+   Trend = the latest checks vs her first 3 (needs 4+). Depth / squeeze are plain numbers next to the target, never red or green. */
+function formCard() {
+  if (!formOn()) return '';
+  const L = S.form.log || [], pct = x => Math.round(x.clean / x.n * 100), avg = a => a.reduce((n, x) => n + pct(x), 0) / a.length;
+  const rows = FORM_EX.map(id => ({ id, r: L.filter(x => x.ex === id) })).filter(x => x.r.length && E(x.id));
+  let h = `<div class="card fccard" data-form><div class="cardh"><b>${t('fcCardT')}</b><span class="xbadge">${t('fcBadge')}</span></div><div class="mute small">${t('fcCardP')}</div>`;
+  if (!rows.length) h += `<div class="small" style="margin-top:8px">${t('fcNoChecks')}</div>`;
+  rows.forEach(({ id, r }) => {
+    const last = r[r.length - 1], pts = r.slice(-8).map(x => ({ d: x.d, v: pct(x) }));
+    let trend = t('fcNeed', 4 - r.length);
+    if (r.length >= 4) { const base = avg(r.slice(0, 3)), now = avg(r.slice(-Math.min(3, r.length - 3))); trend = now - base >= 10 ? t('fcBetter') : base - now >= 10 ? t('fcWorse') : t('fcSame'); }
+    const extra = last.depth != null ? t('fcDepth', last.depth) : last.holdS != null ? t('fcHold', last.holdS) : '';
+    h += `<div class="lift fcrow"><span class="ln"><b>${esc(E(id).name)}</b><span class="small mute">${t('fcLast', last.clean, last.n, esc(shortDate(last.d)))}${extra ? t('sep') + extra : ''}</span><span class="small">${trend}</span></span>${spark(pts)}</div>`;
+  });
+  return h + `<div class="small mute fcdisc">${t('fcBeta')} ${t('fcDisc')}</div></div>`;
 }
 /* optional body diary: dated kg (and waist cm) entries in S.body. No goals, no judgement, no red/green, no "best". One line at a time. */
 function bodyCard() {
@@ -583,6 +638,7 @@ function vSheet(isNew) {
   else if (k === 'how' && E(ui.how)) { const e = E(ui.how), cues = (e.cue || '').split(' ').filter(Boolean).map(c => cueTxt(c)).join(' '), note = (S.notes || {})[ui.how];
     b = `<span class="tag">${kindOf(e, ui.how)}</span><h2 style="margin-top:10px">${esc(e.name)}</h2><div class="mute small">${planTxt(ui.how)}${e.tempo ? t('tempoLbl', e.tempo) : ''}</div><div style="margin-top:8px">${e.how}</div>${cues ? `<div class="cue">${cues}</div>` : ''}${e.note ? `<div class="cue">${e.note}</div>` : ''}${note ? `<div class="small" style="margin-top:8px">${t('mySetupC')}<b>${esc(note)}</b></div>` : ''}${video(e)}`; }
   else if (k === 'day') b = vDay(ui.day);
+  else if (k === 'settings') b = vSettings();
   else if (k === 'swim') { const w = ui.sw || {}, st = (f, unit, v) => `<div class="step"><button data-a="swstep" data-f="${f}" data-d="-1" aria-label="${esc(t('lessAria', unit))}">−</button><label class="num"><input inputmode="numeric" data-a="swtype" data-f="${f}" value="${esc(v)}" placeholder="–" aria-label="${esc(t('optAria', unit))}"><span class="unit">${unit}</span></label><button data-a="swstep" data-f="${f}" data-d="1" aria-label="${esc(t('moreAria', unit))}">+</button></div>`;
     b = `<h2>${ui.swimEdit ? t('swimH1') : t('swimH2')}</h2><div class="mute small">${ui.swimEdit ? t('swimP1') : t('swimP2')}</div><div class="swg"><div><div class="small mute">${t('minutes')}</div>${st('min', t('u.min'), w.min)}</div><div><div class="small mute">${t('distance')}</div>${st('m', t('u.m'), w.m)}</div></div><div class="opts swf">${FEELS.map(f => `<button class="opt ${w.feel === f ? 'on' : ''}" data-a="swfeel" data-k="${f}" aria-pressed="${w.feel === f}">${t('fe.' + f)}</button>`).join('')}</div><input class="codein swn" data-a="swnote" maxlength="120" autocomplete="off" value="${esc(w.note)}" placeholder="${esc(t('notePh'))}" aria-label="${esc(t('noteAria'))}"><div style="height:12px"></div><button class="btn" data-a="swsave">${t('save')}</button><div style="height:8px"></div><button class="btn ghost sm" data-a="closesheet">${ui.swimEdit ? t('close') : t('justLog')}</button>${ui.swimEdit ? `<div style="text-align:center;margin-top:10px"><button class="link small" data-a="swremove">${t('rmSwim')}</button></div>` : ''}`; }
   else if (k === 'plan') { const sel = ui.planSel || plan();
@@ -606,7 +662,34 @@ function vSheet(isNew) {
         + list.map((x, i) => { const st = stat(s, x.id), c = i === pos && ui.view === 'ex', inc = incOf(s, x); return `${!i || list[i - 1].block !== x.block ? `<div class="grp">${t('blk.' + x.block)}</div>` : ''}<button class="ovrow ${st} ${c ? 'cur' : ''} ${inc ? 'inc' : ''}" data-a="jump" data-k="${i}"><i>${c ? '▶' : inc && inc.ticked ? '◐' : ic[st]}</i><span class="ln"><b>${esc(E(x.id).name)}</b>${x.id !== x.orig ? `<span class="small mute">${esc(t('insteadOf', E(x.orig).name.toLowerCase()))}</span>` : ''}</span><span class="small mute">${inc ? (inc.ticked ? t('ofSets', Number(inc.ticked), Number(inc.total)) : c ? t('now') : t('notStarted')) : st === 'skipped' ? t('skippedS') : st === 'done' ? t('slashSets', Number(okSets(s, x.id).length), Number(s.log[x.id].sets.length)) : c ? t('now') : ''}</span></button>`; }).join('');
     }
   }
-  return `<div class="sheet ${isNew ? 'anew' : ''}" data-a="closesheet"><div data-stop>${b}<div style="height:16px"></div>${k === 'finishcheck' || k === 'swim' ? '' : `<button class="btn ${k === 'setup' ? 'ghost' : ''}" data-a="closesheet">${k === 'intro' ? t('gotIt') : t('close')}</button>`}</div></div>`;
+  return `<div class="sheet ${isNew ? 'anew' : ''} ${k === 'settings' ? 'set' : ''}" data-a="closesheet"><div data-stop>${b}<div style="height:16px"></div>${k === 'finishcheck' || k === 'swim' ? '' : `<button class="btn ${k === 'setup' ? 'ghost' : ''}" data-a="closesheet">${k === 'intro' ? t('gotIt') : t('close')}</button>`}</div></div>`;
+}
+/* Settings: one switch for now. The ON-only part (download) is form UI, so it carries data-form and is absent when off. */
+function vSettings() {
+  const on = formOn(), st = ui.fcDl;
+  let b = `<h2>${t('setH')}</h2><div class="srow"><span class="sico">${ICON.cam}</span><span class="stx"><span class="stt"><b id="fcLbl">${t('fcName')}</b><span class="xbadge">${t('fcBadge')}</span></span><span class="small mute" id="fcDesc">${t('fcExpl')}</span></span>`
+    + `<button class="sw" role="switch" aria-checked="${on}" aria-labelledby="fcLbl" aria-describedby="fcDesc fcBeta" data-a="formtoggle"><span class="knob"></span></button></div>`
+    + `<div class="small xnote" id="fcBeta">${t('fcBeta')}</div>`;
+  if (on) {
+    if (!st) formCached();
+    b += `<div class="srow" data-form><span class="sico">${ICON.down}</span><span class="stx"><b>${t('fcOffline')}</b><span class="small mute">${st === 'ready' ? t('fcReady') : st === 'fail' ? t('fcDlFail') : t('fcOnNote', FORM_MB)}</span></span>`
+      + (st === 'ready' ? '' : `<button class="btn ghost sm sdl" data-a="formdl" ${st === 'busy' ? 'disabled' : ''}>${st === 'busy' ? t('fcDling') : t('fcDl')}</button>`) + `</div>`
+      + `<div class="small mute xnote" data-form>${t('fcDisc')}</div>`;
+  }
+  return b;
+}
+function formCached() {
+  ui.fcDl = 'checking';
+  if (!('caches' in window)) return;
+  caches.has('gb-form-v1').then(h => h ? caches.open('gb-form-v1').then(c => Promise.all(FORM_FILES.map(f => c.match(f)))).then(m => m.every(Boolean)) : false)
+    .then(ok => { if (ok && ui.fcDl === 'checking') { ui.fcDl = 'ready'; if (ui.sheet === 'settings') render(); } }).catch(() => {});
+}
+/* off = nothing left behind: overlay and injected scripts removed, downloaded model deleted. History (numbers) is kept. */
+function formOff() {
+  try { window.GBFormCheck && window.GBFormCheck.close(); } catch (e) {}
+  document.querySelectorAll('script[data-form],.fcx').forEach(x => x.remove());
+  ui.fcDl = null;
+  try { 'caches' in window && caches.delete('gb-form-v1'); } catch (e) {}
 }
 /* what she did on one day: every exercise with kg × reps, skipped, pain answer and swim */
 function setsTxt(e, ok) {
@@ -710,7 +793,28 @@ const A = {
     const d = ui.swimDay; S.swims = S.swims.filter(x => x !== d); if (S.swimInfo) { delete S.swimInfo[d]; if (!Object.keys(S.swimInfo).length) delete S.swimInfo; }
     ui.sheet = null; save(); toast(t('swimRemoved'));
   },
-  sheet(k) { ui.sheet = k; if (k === 'plan') ui.planSel = plan().slice(); },
+  sheet(k) { ui.sheet = k; if (k === 'plan') ui.planSel = plan().slice(); if (k === 'settings') ui.fcDl = null; },
+  formtoggle() {
+    S.form = S.form || { on: false, log: [] }; S.form.on = !S.form.on;
+    if (!S.form.on) formOff(); save(); buzz(10); toast(S.form.on ? t('fcOnT') : t('fcOffT'));
+  },
+  formdl() {
+    if (!formOn() || ui.fcDl === 'busy' || !('caches' in window)) return;
+    ui.fcDl = 'busy';
+    caches.open('gb-form-v1').then(c => c.addAll(FORM_FILES)).then(() => { ui.fcDl = formOn() ? 'ready' : null; if (!formOn()) caches.delete('gb-form-v1'); })
+      .catch(() => { ui.fcDl = 'fail'; }).then(() => { if (ui.sheet === 'settings') render(); });
+  },
+  // loads formcheck.js only now (never while the switch is off); it hands back numbers per rep, nothing else
+  formcheck() {
+    if (!formOn() || !active()) return;
+    const { it } = cur(), id = it.id; if (!FORM_EX.includes(id)) return;
+    const br = { ex: id, t, exName: () => E(id).name,
+      save: row => { if (!formOn()) return false; const r = cleanFormRow(Object.assign({}, row, { d: todayStr() })); if (!r) return false; S.form.log = cleanForm({ on: true, log: S.form.log.concat(r) }).log; save(); return true; } };
+    if (window.GBFormCheck) { window.GBFormCheck.open(br); return; }
+    const s = document.createElement('script'); s.src = 'formcheck.js'; s.dataset.form = '';
+    s.onload = () => { if (formOn() && window.GBFormCheck) window.GBFormCheck.open(br); }; s.onerror = () => { s.remove(); toast(t('fcLoadFail')); };
+    document.head.appendChild(s);
+  },
   closesheet() { ui.sheet = null; ui.planSel = null; },
   pday(k) {
     const w = +k, sel = ui.planSel || (ui.planSel = plan().slice()), i = sel.indexOf(w);
@@ -788,7 +892,7 @@ const A = {
   },
   import(_, el) {
     const f = el.files[0]; if (!f) return; const r = new FileReader();
-    r.onload = () => { try { const d = cleanSnap(JSON.parse(r.result)); if (!d) throw 0; S = withPlan(d); save(); ui.sheet = null; render(); toast(t('restored')); } catch (e) { toast(t('badFile')); } };
+    r.onload = () => { try { const d = cleanSnap(JSON.parse(r.result)); if (!d) throw 0; if (!d.form && S.form) d.form = S.form; if (d.form && !d.form.on) formOff(); S = withPlan(d); save(); ui.sheet = null; render(); toast(t('restored')); } catch (e) { toast(t('badFile')); } };
     r.readAsText(f);
   }
 };
@@ -797,7 +901,7 @@ $app.addEventListener('click', ev => {
   const a = t.dataset.a;
   if (a === 'closesheet' && t.classList.contains('sheet') && ev.target.closest('[data-stop]')) return;
   if (a === 'type' || a === 'import' || a === 'code' || a === 'draft' || a === 'bkg' || a === 'bwaist' || a === 'swtype' || a === 'swnote') return;
-  if (A[a]) { A[a](t.dataset.k, t); render(); }
+  if (A[a]) { const sw = t.getAttribute('role') === 'switch'; A[a](t.dataset.k, t); render(); if (sw) { const n = document.querySelector('.sheet [role=switch]'); if (n) n.focus({ preventScroll: true }); } }
 });
 $app.addEventListener('change', ev => { const t = ev.target.closest('[data-a]'); if (!t) return; if (t.dataset.a === 'type') { A.type(null, t); render(); } else if (t.dataset.a === 'import') A.import(null, t); });
 $app.addEventListener('input', ev => {

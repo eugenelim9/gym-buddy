@@ -13,6 +13,7 @@ from urllib.parse import urljoin
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Page, CDPError  # noqa: E402
+from formtests import FormChecks  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844)]
@@ -68,7 +69,7 @@ JS_SNAP = r"""(()=>{
     nextLabel:t('.bar [data-a=next]'),anims:""" + JS_ANIMS + r"""}})()"""
 
 
-class Suite:
+class Suite(FormChecks):
     def __init__(self, base, chrome, verbose):
         self.base, self.chrome, self.verbose = base, chrome, verbose
         self.errors = []
@@ -760,14 +761,14 @@ class Suite:
         D = lambda d: f"2026-12-{d:02d}"
         note = "Seat 4, back pad 3, handles wide, left foot forward, strap loose, grip soft"[:80]
         notes = {i: note for i in P["ex"]}
-        base = {"start": "2026-10-19", "plan": [1, 3, 5], "notes": notes}
+        base = {"start": "2026-10-19", "plan": [1, 3, 5], "notes": notes, "form": {"on": False, "log": []}}
         peek = []
 
         def chk(tag):
             nonlocal n
             m = self.fitm(); n += 1
             if m["sh"] > m["ih"] or m["bsh"] > m["ih"]:
-                probs.append(f"{tag}: page scrolls ({m['sh']} > {m['ih']})")
+                probs.append(f"{tag}: page scrolls (scrollHeight {m['sh']} > innerHeight {m['ih']})")
             if m["sheet"] and (m["top"] < -0.5 or m["bottom"] > m["ih"] + 0.5):
                 probs.append(f"{tag}: sheet leaves the screen (top {m['top']:.0f} bottom {m['bottom']:.0f} of {m['ih']})")
             return m
@@ -801,23 +802,26 @@ class Suite:
                 self.freeze(2026, 12, 11)
                 self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, done=False, tick={}, pos=3)])); chk(tg + " home in progress")
                 self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, tick={})])); chk(tg + " home done today")
-                # exercise screens of the 13-step Day 2 at week 8 with long setup notes
-                act = self.mk(P, D(11), 2, done=False, tick={i: -1 for i in P["ex"]}, pos=0)
-                self.boot(vp, dict(base, sessions=home_sess + [act]))
-                ids = P["warmup"] + P["days"]["2"]["main"] + P["finisher"]
-                for idx, eid in enumerate(ids):
-                    self.settle(); chk(f"{tg} exercise {idx+1} {eid}")
-                    if idx in (3, 4):
-                        for k in ("overview", "swap", "setup", "tempo", "find"):
-                            if self.has(f"[data-a=sheet][data-k={k}]"):
-                                self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.4); chk(f"{tg} sheet {k} on {eid}"); self.close_sheet()
-                    if idx < len(ids) - 1:
-                        self.click(".bar [data-a=next]")
-                self.click(".bar [data-a=next]"); self.sleep(0.3)
-                if not self.has(".sheet [data-a=finishanyway]"):
-                    probs.append(f"{tg}: finish-check sheet did not open")
-                else:
-                    m = chk(tg + " finish-check sheet (13 incomplete)")
+                # exercise screens of Days 1, 2 and 3 at week 8 (4 sets) with long setup notes
+                for day in (1, 2, 3):
+                    act = self.mk(P, D(11), day, done=False, tick={i: -1 for i in P["ex"]}, pos=0)
+                    self.boot(vp, dict(base, sessions=(home_sess if day == 2 else day2_done) + [act]))
+                    ids = P["warmup"] + P["days"][str(day)]["main"] + P["finisher"]
+                    for idx, eid in enumerate(ids):
+                        self.settle(); chk(f"{tg} Day {day} exercise {idx+1} {eid}")
+                        if day == 2 and idx in (3, 4):
+                            for k in ("overview", "swap", "setup", "tempo", "find"):
+                                if self.has(f"[data-a=sheet][data-k={k}]"):
+                                    self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.4); chk(f"{tg} sheet {k} on {eid}"); self.close_sheet()
+                        if idx < len(ids) - 1:
+                            self.click(".bar [data-a=next]")
+                    if day != 2:
+                        continue
+                    self.click(".bar [data-a=next]"); self.sleep(0.3)
+                    if not self.has(".sheet [data-a=finishanyway]"):
+                        probs.append(f"{tg}: finish-check sheet did not open")
+                    else:
+                        m = chk(tg + " finish-check sheet (13 incomplete)")
                     peek.append(f"{tg} finish-check list {self.ev('(()=>{const l=document.querySelector(\".fclist\");return l.clientHeight+\"/\"+l.scrollHeight})()')}")
                 # finish screen worst case: many personal bests + skipped + one not done
                 prev = self.mk(P, "2026-11-30", 2, add=-5)
@@ -825,7 +829,7 @@ class Suite:
                 self.boot(vp, dict(base, sessions=[prev, cur])); chk(tg + " finish screen (bests + skipped + not done)")
         finally:
             self.unfreeze()
-        return not probs, probs[:12] or [f"{n} screens/sheets x 3 phones (360x640, 390x844, 412x915): page never scrolls, sheets stay on screen"] + peek[:4]
+        return not probs, probs[:12] or [f"{n} screens/sheets (incl. Days 1-3 at week 8) x 3 phones (360x640, 390x844, 412x915): page never scrolls, sheets stay on screen"] + peek[:4]
 
     # ---------- 15 finish confirmation ----------
     def c_finish(self):
@@ -1412,6 +1416,15 @@ class Suite:
         self.check("22c zh: safety invariants (tingle banner, Skip, doctor link)", lambda: self.zh(lambda: self.c_safety(walks_zh, "zh")))
         self.check("23 zh: no page scroll on any non-Progress screen/sheet (360x640, 390x844, 412x915)", lambda: self.zh(self.c_noscroll))
         self.check("24 zh: week strip identical circles; Aim-for boxes never wrap", lambda: self.zh(lambda: (lambda a, b: (a[0] and b[0], a[1] + b[1]))(self.c_strip(), self.c_aim())))
+        # ---- Form check (opt-in, experimental): docs/form-check-design.md ----
+        self.check("25 form rules: synthetic fixtures give the expected reps/flags; no score without reps; FORM_EX safe", self.c_formrules)
+        self.check("26 Form check OFF (default, legacy, off+history): zero form DOM, no camera, no model request, no cache", self.c_form_off)
+        self.check("27 settings sheet: svg gear, labelled switch (>=44px, keyboard), experimental badge, blur, no scroll/flash; screenshots", self.c_settings)
+        self.check("28 Form check ON: pill only on eligible moves, fits, +/- still; Progress form-trend card; hidden when OFF", self.c_form_on)
+        self.check("29 form data: cleanSnap drops junk, legacy loads, pull merges by id, old backup keeps form", self.c_form_data)
+        self.check("30 form flow: overlay, record/choose, numbers-only result, no score on failure, nothing sent", self.c_form_flow)
+        self.check("31 zh: settings, Form check ON screens, card and result in Chinese", lambda: self.zh(lambda: (lambda a, b, c: (a[0] and b[0] and c[0], a[1] + b[1] + c[1]))(self.c_settings("zh"), self.c_form_on("zh"), self.c_form_flow("zh"))))
+        self.check("32 week-8 Day 1 (4 sets) fits every phone with Form check OFF", self.c_wk8_fit)
 
 
 def find_browser(explicit):
