@@ -326,7 +326,9 @@ function fit() {
   if (pl) pl.style.maxHeight = Math.min(LMIN, pl.scrollHeight) + 'px';
   const need = $app.scrollHeight, have = innerHeight;
   let z = 1;
-  if (need > have) { z = Math.max(0.78, (have - 10) / need); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; }
+  if (need > have) { z = Math.max(0.78, (have - 10) / need); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px';
+    // zoom rounds up to whole pixels: nudge down until the page really fits (never below the 78% floor)
+    for (let i = 0; i < 4 && z > 0.78 && root.scrollHeight > innerHeight; i++) { z = Math.max(0.78, z - 0.005); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; } }
   if (pl) { pl.style.maxHeight = ''; ui.plMax = 0; squeeze(56, z); }
 }
 let fitW = innerWidth;
