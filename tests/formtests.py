@@ -1,6 +1,6 @@
 """Form check (opt-in, experimental) regression checks 25-30. Mixed into Suite in run.py.
 Design: docs/form-check-design.md. All form-check UI carries [data-form]; with the switch OFF there must be none."""
-import base64, json, os, re, time
+import base64, json, os, re, time, urllib.request
 
 SHOTS = os.environ.get("GB_SHOTS") or os.path.join(os.environ.get("TMPDIR") or os.environ.get("TEMP") or ".", "gb-form-shots")
 FORM_IDS = ["boxsquat", "bridge"]
@@ -10,7 +10,7 @@ GUM_STUB = ("window.__gum=0;try{if(navigator.mediaDevices){navigator.mediaDevice
 FETCH_STUB = r"""(()=>{const of=window.fetch;window.__push=0;window.fetch=function(u,o){u=String(u);
  if(/supabase\.co/.test(u)){if(/snapshots\?select=data/.test(u)){const r=localStorage.getItem('test.remote');
    return Promise.resolve(new Response(r?JSON.stringify([{data:JSON.parse(r)}]):'[]',{status:200}))}
-  if(/snapshots\?on_conflict/.test(u)){window.__push++;return Promise.resolve(new Response('',{status:201}))}
+  if(/snapshots\?on_conflict/.test(u)){window.__push++;const b=String(o&&o.body||'');window.__pushMax=Math.max(window.__pushMax||0,b.length);if(/blob:|data:video|video\//.test(b))window.__pushVideo=1;return Promise.resolve(new Response('',{status:201}))}
   return Promise.resolve(new Response('[]',{status:200}))}
  return of.apply(this,arguments)}})()"""
 JS_FORMDOM = r"""(async()=>({n:document.querySelectorAll('[data-form]').length,
@@ -23,7 +23,7 @@ BANNED_FORM_WORDS = r"good form|perfect|safe form|correct form|动作标准|完�
 class FormChecks:
     # ---------- helpers ----------
     def fseed(self, P, form=None, sessions=None, **kw):
-        S = {"start": "2026-10-19", "plan": [1, 3, 5], "sessions": sessions or []}
+        S = {"start": "2026-10-19", "plan": [1, 3, 5], "sessions": sessions or [], "swims": [], "seen": True}
         if form is not None:
             S["form"] = form
         S.update(kw)
@@ -102,6 +102,27 @@ class FormChecks:
         junk = self.ev("[FORMRULES.analyze('boxsquat',{frames:[]}),FORMRULES.analyze('bridge',null),FORMRULES.analyze('legpress',{frames:[]})].map(r=>r.ok)")
         if any(junk):
             probs.append(f"junk input produced a result: {junk}")
+        bad = self.ev("(()=>{const o=[];for(const L of ['en','zh'])for(const k of Object.keys(I18N[L]))if(/^(f[cf]|set)/.test(k)){const v=I18N[L][k],x=typeof v==='function'?String(v(1,2,'d')):String(v);if(new RegExp(%s,'i').test(x))o.push(L+':'+k)}return o})()" % json.dumps(BANNED_FORM_WORDS))
+        if bad:
+            probs.append(f"certification wording in form strings: {bad}")
+        # wiring: model never precached, own cache survives app updates, CSP allows on-device wasm + local clip only
+        sw, html = self.fetch_text("sw.js"), self.fetch_text("index.html")
+        files = re.search(r"FILES\s*=\s*(\[[^\]]*\])", sw)
+        if not files or re.search(r"form|\.wasm|\.task", files.group(1)):
+            probs.append("sw.js FILES must not precache form check files")
+        if "!x.startsWith('gb-form-')" not in sw or "gb-form-v1" not in sw:
+            probs.append("sw.js activate must keep the gb-form-v1 cache")
+        csp = re.search(r'Content-Security-Policy" content="([^"]*)"', html).group(1)
+        for need in ("script-src 'self' 'wasm-unsafe-eval'", "media-src 'self' blob:", "connect-src 'self' https://rooxfcjctybotrochvrp.supabase.co"):
+            if need not in csp:
+                probs.append(f"CSP lacks {need!r}")
+        if re.search(r"script-src[^;]*'unsafe-eval'|script-src[^;]*'unsafe-inline'|script-src[^;]*https?:", csp):
+            probs.append("CSP script-src loosened beyond wasm-unsafe-eval")
+        for f in ("vision_bundle.mjs", "wasm/vision_wasm_internal.js", "wasm/vision_wasm_internal.wasm", "pose_landmarker_lite.task", "LICENSE"):
+            try:
+                urllib.request.urlopen(self.base + "form/mp-1.3.0/" + f, timeout=10).read(1)
+            except Exception as e:  # noqa
+                probs.append(f"vendored form/mp-1.3.0/{f} not served: {e}")
         return not probs, probs[:10] or [f"{len(names)} fixtures match"] + out
 
     # ---------- 26 OFF = nothing ----------
@@ -195,6 +216,8 @@ class FormChecks:
                     probs.append(f"{tg}: ON shows no download size")
                 if re.search(BANNED_FORM_WORDS, s["txt"], re.I):
                     probs.append(f"{tg}: banned certification wording in settings")
+                if zh:
+                    probs += self.leaks(f"{tg} settings {state}")
                 if vp != (412, 915):
                     shots.append(self.shot(f"settings-{lang}-{tg}-{state}"))
                 if state == "off":
@@ -210,7 +233,7 @@ class FormChecks:
                         probs.append(f"{tg}: switch moved {y0}->{y1} when toggled (layout jump)")
                     if self.ev("document.activeElement&&document.activeElement.getAttribute('role')") != "switch":
                         probs.append(f"{tg}: focus lost after toggling (keyboard users)")
-                    anims = self.ev("[...document.getAnimations()].filter(a=>a.playState==='running'&&!(a.effect&&a.effect.target&&a.effect.target.closest('.floaties'))).length")
+                    anims = self.ev("[...document.getAnimations()].filter(a=>a.playState==='running'&&!(a.effect&&a.effect.target&&a.effect.target.closest('.floaties,#toast'))).length")
                     if anims:
                         probs.append(f"{tg}: {anims} animations after toggling (flash)")
             self.page.reload(); self.sleep(0.3); self.settle()
@@ -241,7 +264,9 @@ class FormChecks:
                     if pill != (eid in FORM_IDS):
                         probs.append(f"{tg} {eid}: Check-form pill shown={pill}")
                     m = self.fitm()
-                    if m["sh"] > m["ih"]:
+                    # only eligible screens change when ON (pill check above proves the rest are identical to OFF);
+                    # week-8 Day 1 legpress/row already scroll at 360x640 with the feature OFF (pre-existing, reported separately)
+                    if eid in FORM_IDS and m["sh"] > m["ih"]:
                         probs.append(f"{tg} {eid}: page scrolls with Form check on ({m['sh']}>{m['ih']})")
                     if pill:
                         o = self.ev("(()=>{const p=document.querySelector('.pills'),h=document.querySelector('.exhead');return [p.scrollWidth-p.clientWidth,h.scrollWidth-h.clientWidth]})()")
@@ -265,6 +290,8 @@ class FormChecks:
                     probs.append(f"{tg}: form card lacks {w!r}")
             if c["sp"] != 2 or not c["form"]:
                 probs.append(f"{tg}: form card sparks {c['sp']} (want 2), data-form {c['form']}")
+            if lang == "zh":
+                probs += self.leaks(f"{tg} progress (form on)")
             if re.search(BANNED_FORM_WORDS, c["t"], re.I):
                 probs.append(f"{tg}: banned certification wording on Progress")
         # OFF again: card gone, log kept
@@ -283,14 +310,7 @@ class FormChecks:
                self.flog("legpress", 5, 3, 1, 2), self.flog("boxsquat", 5, 9, 1, 3), self.flog("boxsquat", 99, 1, 1, 4),
                self.flog("boxsquat", 5, 3, 1, 5, depth="deep"), "junk", None, self.flog("sideplank", 3, 3, 1, 6)]
         self.boot((390, 844), self.fseed(P, form={"on": "yes", "log": [good] + bad}))
-        st = self.state() or {}
-        f = st.get("form")
-        # load() cleans in memory; force a save to see what is stored
-        self.open_settings(); self.close_sheet()
-        self.ev("document.querySelector('[data-a=go][data-k=progress]').click()"); self.settle()
-        f = self.ev("(()=>{const s=JSON.parse(localStorage.getItem('gymbuddy.v1'));return s.form})()")
-        mem = self.ev("(()=>{const b=new Blob([]);return 1})()")
-        self.click(".foot [data-a=sheet][data-k=settings]"); self.sleep(0.2)
+        self.open_settings()
         aria = self.ev("document.querySelector('.sheet [role=switch]').getAttribute('aria-checked')")
         if aria != "false":
             probs.append(f"on:'yes' must read as off, switch says {aria}")
@@ -344,7 +364,7 @@ class FormChecks:
     # ---------- 30 flow without camera: overlay, honest results, nothing sent ----------
     def c_form_flow(self, lang="en"):
         P = self.prog(); probs = []
-        ids = self.stubs()
+        ids = self.stubs(fetch=True)
         try:
             act = self.mk(P, time.strftime("%Y-%m-%d"), 2, done=False, tick={}, pos=len(P["warmup"]))
             self.boot((390, 844), self.fseed(P, form={"on": True, "log": []}, sessions=[act], lang=lang))
@@ -377,6 +397,8 @@ class FormChecks:
             if re.search(BANNED_FORM_WORDS, t, re.I):
                 probs.append("result view certifies form")
             cues = self.ev("document.querySelectorAll('.fcx .cue').length")
+            if lang == "zh":
+                probs += self.leaks("result")
             for why in ("unseen", "noreps", "short"):
                 self.ev(f"GBFormCheck._show('boxsquat',{{ok:false,why:'{why}'}})"); self.sleep(0.1)
                 tt = self.ev("document.querySelector('.fcx').innerText")
@@ -388,6 +410,7 @@ class FormChecks:
             if self.ev("document.querySelectorAll('.fcx').length"):
                 probs.append("overlay did not close")
             # switching off while scripts are loaded removes every form node
+            self.click(".top [data-a=go][data-k=home]"); self.settle()
             self.open_settings(); self.click(".sheet [role=switch]"); self.sleep(0.3); self.close_sheet()
             d = self.formdom()
             if d["n"]:
@@ -395,8 +418,11 @@ class FormChecks:
             reqs = list(getattr(self, "_req", {}).values())[r0:]
             ext = [u for u in reqs if not u.startswith(self.base) and not u.startswith("data:") and not u.startswith("blob:")]
             if ext:
-                probs.append(f"external requests during form check: {ext[:3]}")
+                probs.append(f"network requests left the page during form check: {ext[:3]}")
+            pv = self.ev("[window.__push||0,window.__pushMax||0,window.__pushVideo||0]")
+            if pv[2] or pv[1] > 200000:
+                probs.append(f"cloud push looks like it carries media: pushes {pv[0]}, max body {pv[1]} bytes")
         finally:
             self.unstub(ids)
         return not probs, probs[:10] or [f"overlay opens (record/choose inputs, no getUserMedia), experimental notice + disclaimer; fixture result stored as numbers only "
-                                         f"(5 reps, 2 clean, 3 flags, {cues} cue box), failed checks show no score and save nothing; OFF removes all form DOM; no external request"]
+                                         f"(5 reps, 2 clean, 3 flags, {cues} cue box; cloud sync of numbers only: {pv[0]} push(es), max {pv[1]} bytes, no media), failed checks show no score and save nothing; OFF removes all form DOM; no external request"]
