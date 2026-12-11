@@ -135,7 +135,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-grad
  .btn{min-height:54px}.bar{padding-top:8px}
  #app{font-size:16px}
 }
-@media (max-height:680px){ h1{font-size:23px}.step{height:48px}.check{width:48px;height:48px}.setrow{grid-template-columns:16px 1fr 1fr 48px}.setrow.timed,.setrow.one{grid-template-columns:16px 1fr 48px} }
+@media (max-height:680px){ .setrow{margin:3px 0;padding:4px}h1{font-size:23px}.step{height:48px}.check{width:48px;height:48px}.setrow{grid-template-columns:16px 1fr 1fr 48px}.setrow.timed,.setrow.one{grid-template-columns:16px 1fr 48px} }
 
 /* ===== cute theme: blush pink, hearts, sticker headings ===== */
 h1,.big{color:#fff;-webkit-text-stroke:5px #3B2330;paint-order:stroke fill;text-shadow:0 3px 0 rgba(59,35,48,.22);letter-spacing:.01em}

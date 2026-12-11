@@ -761,14 +761,14 @@ class Suite(FormChecks):
         D = lambda d: f"2026-12-{d:02d}"
         note = "Seat 4, back pad 3, handles wide, left foot forward, strap loose, grip soft"[:80]
         notes = {i: note for i in P["ex"]}
-        base = {"start": "2026-10-19", "plan": [1, 3, 5], "notes": notes}
+        base = {"start": "2026-10-19", "plan": [1, 3, 5], "notes": notes, "form": {"on": False, "log": []}}
         peek = []
 
         def chk(tag):
             nonlocal n
             m = self.fitm(); n += 1
             if m["sh"] > m["ih"] or m["bsh"] > m["ih"]:
-                probs.append(f"{tag}: page scrolls ({m['sh']} > {m['ih']})")
+                probs.append(f"{tag}: page scrolls (scrollHeight {m['sh']} > innerHeight {m['ih']})")
             if m["sheet"] and (m["top"] < -0.5 or m["bottom"] > m["ih"] + 0.5):
                 probs.append(f"{tag}: sheet leaves the screen (top {m['top']:.0f} bottom {m['bottom']:.0f} of {m['ih']})")
             return m
@@ -802,23 +802,26 @@ class Suite(FormChecks):
                 self.freeze(2026, 12, 11)
                 self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, done=False, tick={}, pos=3)])); chk(tg + " home in progress")
                 self.boot(vp, dict(base, sessions=home_sess + [self.mk(P, D(11), 2, tick={})])); chk(tg + " home done today")
-                # exercise screens of the 13-step Day 2 at week 8 with long setup notes
-                act = self.mk(P, D(11), 2, done=False, tick={i: -1 for i in P["ex"]}, pos=0)
-                self.boot(vp, dict(base, sessions=home_sess + [act]))
-                ids = P["warmup"] + P["days"]["2"]["main"] + P["finisher"]
-                for idx, eid in enumerate(ids):
-                    self.settle(); chk(f"{tg} exercise {idx+1} {eid}")
-                    if idx in (3, 4):
-                        for k in ("overview", "swap", "setup", "tempo", "find"):
-                            if self.has(f"[data-a=sheet][data-k={k}]"):
-                                self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.4); chk(f"{tg} sheet {k} on {eid}"); self.close_sheet()
-                    if idx < len(ids) - 1:
-                        self.click(".bar [data-a=next]")
-                self.click(".bar [data-a=next]"); self.sleep(0.3)
-                if not self.has(".sheet [data-a=finishanyway]"):
-                    probs.append(f"{tg}: finish-check sheet did not open")
-                else:
-                    m = chk(tg + " finish-check sheet (13 incomplete)")
+                # exercise screens of Days 1, 2 and 3 at week 8 (4 sets) with long setup notes
+                for day in (1, 2, 3):
+                    act = self.mk(P, D(11), day, done=False, tick={i: -1 for i in P["ex"]}, pos=0)
+                    self.boot(vp, dict(base, sessions=(home_sess if day == 2 else day2_done) + [act]))
+                    ids = P["warmup"] + P["days"][str(day)]["main"] + P["finisher"]
+                    for idx, eid in enumerate(ids):
+                        self.settle(); chk(f"{tg} Day {day} exercise {idx+1} {eid}")
+                        if day == 2 and idx in (3, 4):
+                            for k in ("overview", "swap", "setup", "tempo", "find"):
+                                if self.has(f"[data-a=sheet][data-k={k}]"):
+                                    self.click(f"[data-a=sheet][data-k={k}]"); self.sleep(0.4); chk(f"{tg} sheet {k} on {eid}"); self.close_sheet()
+                        if idx < len(ids) - 1:
+                            self.click(".bar [data-a=next]")
+                    if day != 2:
+                        continue
+                    self.click(".bar [data-a=next]"); self.sleep(0.3)
+                    if not self.has(".sheet [data-a=finishanyway]"):
+                        probs.append(f"{tg}: finish-check sheet did not open")
+                    else:
+                        m = chk(tg + " finish-check sheet (13 incomplete)")
                     peek.append(f"{tg} finish-check list {self.ev('(()=>{const l=document.querySelector(\".fclist\");return l.clientHeight+\"/\"+l.scrollHeight})()')}")
                 # finish screen worst case: many personal bests + skipped + one not done
                 prev = self.mk(P, "2026-11-30", 2, add=-5)
@@ -826,7 +829,7 @@ class Suite(FormChecks):
                 self.boot(vp, dict(base, sessions=[prev, cur])); chk(tg + " finish screen (bests + skipped + not done)")
         finally:
             self.unfreeze()
-        return not probs, probs[:12] or [f"{n} screens/sheets x 3 phones (360x640, 390x844, 412x915): page never scrolls, sheets stay on screen"] + peek[:4]
+        return not probs, probs[:12] or [f"{n} screens/sheets (incl. Days 1-3 at week 8) x 3 phones (360x640, 390x844, 412x915): page never scrolls, sheets stay on screen"] + peek[:4]
 
     # ---------- 15 finish confirmation ----------
     def c_finish(self):
