@@ -302,6 +302,7 @@ function render() {
   document.documentElement.lang = LANG() === 'zh' ? 'zh-CN' : 'en'; document.title = t('title');
   document.body.dataset.view = ui.view;
   $app.innerHTML = h + (ui.sheet ? vSheet(sheetNew) : '') + vRest();
+  { const zc = parseFloat($app.style.zoom) || 1, sh0 = document.querySelector('.sheet'); if (sh0 && zc < 1) sh0.style.zoom = 1 / zc; } // a +/- re-render keeps the page zoom; keep sheets full size too
   if (sTop) document.querySelector('.sheet>div').scrollTop = sTop;
   const pl1 = document.querySelector('.plist,.bests'); if (pl1 && still) { if (ui.plMax) pl1.style.maxHeight = ui.plMax + 'px'; pl1.scrollTop = plTop; }
   // Only re-fit when the screen itself changed. A +/- tap keeps the existing zoom and scroll, so nothing jumps.

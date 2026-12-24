@@ -204,7 +204,7 @@ class FormChecks:
                     probs.append(f"{tg}: no role=switch in settings"); break
                 if s["tag"] != "BUTTON" or not s["label"]:
                     probs.append(f"{tg}: switch must be a labelled <button role=switch> (got {s['tag']}, label {s['label']!r})")
-                if s["w"] < 44 or s["h"] < 44:
+                if s["w"] < 43.5 or s["h"] < 43.5:  # sub-pixel rounding from the counter-zoom
                     probs.append(f"{tg}: switch touch target {s['w']:.0f}x{s['h']:.0f} < 44px")
                 if s["aria"] != ("true" if state == "on" else "false"):
                     probs.append(f"{tg}: aria-checked {s['aria']} while {state}")
