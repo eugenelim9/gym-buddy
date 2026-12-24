@@ -330,6 +330,7 @@ function fit() {
     // zoom rounds up to whole pixels: nudge down until the page really fits (never below the 78% floor)
     for (let i = 0; i < 4 && z > 0.78 && root.scrollHeight > innerHeight; i++) { z = Math.max(0.78, z - 0.005); $app.style.zoom = z; $app.style.paddingBottom = (bh + 8) / z + 'px'; } }
   if (pl) { pl.style.maxHeight = ''; ui.plMax = 0; squeeze(56, z); }
+  const sh = document.querySelector('.sheet'); if (sh) sh.style.zoom = z < 1 ? 1 / z : ''; // sheets are overlays: undo the page zoom so touch targets stay full size
 }
 let fitW = innerWidth;
 // The on-screen keyboard shrinks the viewport. Re-fitting then would zoom the whole screen while she types, so only refit on real size changes.
